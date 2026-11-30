@@ -4,7 +4,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = any>(path: string, body?: unknown): Promise<T> {
+export async function api<T = any>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch("/api/v1" + path, {
     credentials: "same-origin",
     method: body === undefined ? "GET" : "POST",
@@ -13,6 +13,7 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
       "X-KommitEye-Client": "web",
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));

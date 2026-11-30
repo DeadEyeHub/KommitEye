@@ -237,6 +237,37 @@ p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px 24px;
 }
+.model-discovery {
+  margin: 18px 0 24px;
+}
+.discovered-models {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.discovered-models li + li {
+  margin-top: 8px;
+}
+.discovered-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  width: 100%;
+  text-align: left;
+}
+.discovered-model[aria-pressed="true"] {
+  background: #e9efeb;
+  border-color: #155c50;
+}
+.discovered-model-name {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
 .field {
   display: flex;
   flex-direction: column;

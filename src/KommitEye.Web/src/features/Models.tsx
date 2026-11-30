@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { ModelDiscovery } from "./ModelDiscovery";
 import {
   t,
   ObjectFields,
@@ -11,14 +12,12 @@ export function Models() {
   const [data, setData] = useState<Data | null>(null),
     [index, setIndex] = useState(0),
     [message, setMessage] = useState(""),
-    [available, setAvailable] = useState<Data[]>([]),
     [clearKeys, setClearKeys] = useState<string[]>([]);
   const load = async () => {
     const next = await api("/models");
     setData(next);
     setIndex((current) => Math.max(0, Math.min(current, next.profiles.length - 1)));
     setClearKeys([]);
-    setAvailable([]);
   };
   useEffect(() => {
     void load().catch((e) => setMessage(e.message));
@@ -48,7 +47,7 @@ export function Models() {
             aria-label={t("Профиль модели", "Model profile")}
             disabled={!profile}
             value={index}
-            onChange={(e) => { setIndex(Number(e.target.value)); setAvailable([]); }}
+            onChange={(e) => setIndex(Number(e.target.value))}
           >
             {data.profiles.length === 0 && <option value={0}>{t("Нет профилей", "No profiles")}</option>}
             {data.profiles.map((p: Data, i: number) => (
@@ -70,7 +69,6 @@ export function Models() {
                 profiles: [...data.profiles, { profile: next }],
               });
               setIndex(data.profiles.length);
-              setAvailable([]);
               setMessage("");
             }}
           >
@@ -83,7 +81,6 @@ export function Models() {
               activeProfile: data.activeProfile === profile.name ? remaining[nextIndex]?.profile.name || "" : data.activeProfile });
             setClearKeys((keys) => [...new Set([...keys, profile.name])]);
             setIndex(nextIndex);
-            setAvailable([]);
             setMessage(t("Удаление применится после сохранения. Чтобы вернуть профиль, нажмите «Отмена».",
               "Deletion takes effect after saving. Choose Cancel to restore the profile."));
           }}>
@@ -130,28 +127,9 @@ export function Models() {
               />
               {t("Удалить сохранённый API-ключ", "Clear saved API key")}
             </label>
-            <div className="buttons">
-              <Action
-                onClick={async () =>
-                  setAvailable(await api("/models/discover", profile))
-                }
-              >
-                {t("Получить список моделей", "Discover models")}
-              </Action>
-              {available.length > 0 && (
-                <select
-                  aria-label="Available models"
-                  value={profile.model}
-                  onChange={(e) =>
-                    setProfile({ ...profile, model: e.target.value })
-                  }
-                >
-                  {available.map((m) => (
-                    <option key={m.id}>{m.id}</option>
-                  ))}
-                </select>
-              )}
-            </div>
+            <ModelDiscovery
+              key={JSON.stringify([index, profile.name, profile.endpoint, profile.apiKey, profile.apiKeyEnvironment, data.revision])}
+              profile={profile} select={setProfile} />
             <label className="check">
               <input
                 type="checkbox"

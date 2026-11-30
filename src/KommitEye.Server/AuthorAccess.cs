@@ -24,9 +24,9 @@ public sealed record AuthorPortalSettings
             MaxAttempts is < 1 or > 10 || LockoutMinutes is < 1 or > 1440 || SessionHours is < 1 or > 720)
             throw new ArgumentException("Invalid sign-in limits. Check the allowed ranges.");
         if ((Enabled || PublicUrl.Length > 0) && (!Uri.TryCreate(PublicUrl, UriKind.Absolute, out var uri) ||
-            !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback) ||
+            uri.Scheme is not ("https" or "http") ||
             uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.AbsolutePath != "/"))
-            throw new ArgumentException("Enter the public HTTPS origin, for example https://reviews.example.com (localhost HTTP is allowed).");
+            throw new ArgumentException("Enter the public HTTP or HTTPS origin, for example http://reviews.example.com, without a path.");
     }
 }
 

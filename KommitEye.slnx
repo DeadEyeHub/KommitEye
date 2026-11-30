@@ -13,5 +13,6 @@
     <Project Path="checks/Authors/Authors.csproj" />
     <Project Path="checks/Platform/Platform.csproj" />
     <Project Path="checks/Reports/Reports.csproj" />
+    <Project Path="checks/Exclusions/Exclusions.csproj" />
   </Folder>
 </Solution>

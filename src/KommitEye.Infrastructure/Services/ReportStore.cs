@@ -59,6 +59,8 @@ public sealed partial class ReportStore
                     imported_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS pending_review_checks(
                     review_id INTEGER PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE);
+                CREATE TABLE IF NOT EXISTS excluded_reviews(
+                    review_id INTEGER PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE);
                 PRAGMA user_version=2;
                 """);
             schema.ExecuteNonQuery();
@@ -219,6 +221,10 @@ public sealed partial class ReportStore
             ("$now", now), ("$manual", manual), ("$failure", result.BudgetSkipped ? "[budget-skip] " + result.Failure : result.Failure), ("$empty", result.EmptyDiff),
             ("$duration", result.AnalysisDuration?.Ticks), ("$raw", result.UnstructuredResponse), ("$markdown", markdown));
         var reviewId = (long)save.ExecuteScalar()!;
+        using (var scope = Command(db, transaction, result.AllFilesExcluded
+            ? "INSERT OR IGNORE INTO excluded_reviews(review_id) VALUES($id)"
+            : "DELETE FROM excluded_reviews WHERE review_id=$id", ("$id", reviewId)))
+            scope.ExecuteNonQuery();
         using (var pending = Command(db, transaction, result.NeedsVerification.Count > 0
             ? "INSERT OR IGNORE INTO pending_review_checks(review_id) VALUES($id)"
             : "DELETE FROM pending_review_checks WHERE review_id=$id", ("$id", reviewId)))

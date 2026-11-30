@@ -40,6 +40,8 @@ public sealed class ReviewResult
     public List<Finding> NeedsVerification { get; } = [];
     public string? UnstructuredResponse { get; set; }
     public bool EmptyDiff { get; set; }
+    public bool AllFilesExcluded { get; set; }
+    public List<string> ExcludedFiles { get; } = [];
 }
 
 public sealed class RepositoryState
@@ -66,4 +68,4 @@ public sealed record ReviewProgress(ReviewStage Stage, string Model, string Comm
 public sealed record CommitReviewed(string RepositoryPath, string BranchRef, string Sha,
     int FindingCount, bool HasUnstructuredResponse, bool EmptyDiff, bool Manual,
     string ReportMarkdown = "", string RepositoryIdentity = "", string AuthorEmail = "", bool Failed = false, bool BudgetSkipped = false,
-    int NeedsVerificationCount = 0);
+    int NeedsVerificationCount = 0, bool AllFilesExcluded = false);

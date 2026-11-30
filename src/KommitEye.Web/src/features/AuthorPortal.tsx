@@ -34,6 +34,7 @@ const outcomeLabel = (value: string) =>
     bug: t("Найдены проблемы", "Findings"),
     clean: t("Без замечаний", "No findings"),
     empty: t("Нет изменений", "Empty diff"),
+    excluded: t("Все файлы исключены", "All files excluded"),
     failed: t("Проверка не выполнена", "Review failed"),
     unknown: t("Результат не определён", "Unknown result"),
   })[value] || value;

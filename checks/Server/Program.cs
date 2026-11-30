@@ -179,13 +179,47 @@ try
     using (var invalid = await http.PostAsJsonAsync("projects", new { revision = (long)snapshot["revision"]!, settings = project }))
         Check(invalid.StatusCode == HttpStatusCode.BadRequest && (await invalid.Content.ReadAsStringAsync()).Contains("branch", StringComparison.OrdinalIgnoreCase), "missing branch returns an actionable validation error");
     project.BranchRef = "refs/heads/main";
+    project.ReviewExclusions = "../outside";
+    Check((await http.PostAsJsonAsync("projects", new { revision = (long)snapshot["revision"]!, settings = project })).StatusCode == HttpStatusCode.BadRequest,
+        "invalid review exclusions rejected before saving");
+    project.ReviewExclusions = "generated/\n*.html\n!web/index.html";
     await Post("projects",new {revision=(long)snapshot["revision"]!,settings=project});
+    Check((string)(await Get("projects"))["projects"]![0]!["reviewExclusions"]! == project.ReviewExclusions,
+        "project API preserves ordered exclusion and include rules");
     Check((await http.PostAsJsonAsync("projects",new {revision=(long)snapshot["revision"]!,settings=project})).StatusCode==HttpStatusCode.Conflict,"stale project edit rejected");
     var models=await Get("models");
     var profile=models["profiles"]![0]!["profile"]!.Deserialize<ModelProfile>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     profile.Name="fixture";profile.Model="fixture";profile.Endpoint="http://127.0.0.1:1/v1";profile.ApiKey="fixture-secret";
     await Post("models",new {revision=(string)models["revision"]!,activeProfile="fixture",profiles=new[]{profile},clearKeys=Array.Empty<string>()});
     Check(!(await http.GetStringAsync("models")).Contains("fixture-secret"),"model API does not expose saved secret");
+    async Task SaveProfiles(string active, params ModelProfile[] profiles)
+    {
+        var current = await Get("models");
+        await Post("models", new { revision = (string)current["revision"]!, activeProfile = active, profiles, clearKeys = Array.Empty<string>() });
+    }
+    var spare = profile.Clone(); spare.Name = "spare"; spare.ApiKey = "spare-secret";
+    await SaveProfiles(profile.Name, profile, spare);
+    spare.ApiKey = "";
+    var beforeDeletion = await Get("models");
+    await SaveProfiles(spare.Name, spare);
+    var afterDeletion = await Get("models");
+    Check((string)afterDeletion["activeProfile"]! == spare.Name && afterDeletion["profiles"]!.AsArray().Count == 1 &&
+        (bool)afterDeletion["profiles"]![0]!["apiKeyConfigured"]!, "deleting active model preserves the remaining profile and its key");
+    Check((await http.PostAsJsonAsync("models", new { revision = (string)beforeDeletion["revision"]!, activeProfile = profile.Name,
+        profiles = new[] { profile, spare }, clearKeys = Array.Empty<string>() })).StatusCode == HttpStatusCode.Conflict,
+        "stale model edit cannot resurrect a deleted profile");
+    var recreated = profile.Clone(); recreated.ApiKey = "";
+    await SaveProfiles(spare.Name, spare, recreated);
+    Check(!(bool)(await Get("models"))["profiles"]![1]!["apiKeyConfigured"]!, "recreated model does not inherit the deleted key");
+    await SaveProfiles(recreated.Name, recreated);
+    Check((await Get("models"))["profiles"]!.AsArray().Count == 1, "inactive model can be deleted");
+    await SaveProfiles("");
+    var emptyModels = await Get("models");
+    Check(emptyModels["profiles"]!.AsArray().Count == 0 && (string)emptyModels["activeProfile"]! == "" &&
+        emptyModels["defaultProfile"]!["parameters"]!["maxRounds"]!.GetValue<int>() > 0, "last model can be deleted and defaults remain available for adding a new one");
+    Check((await http.PostAsJsonAsync($"projects/{project.ProjectId}/start", new { requestKey = Guid.NewGuid().ToString() })).StatusCode == HttpStatusCode.BadRequest,
+        "new reviews require a model after deleting the last profile");
+    await SaveProfiles(profile.Name, profile);
     var key=Guid.NewGuid().ToString();
     var job=await Post($"projects/{project.ProjectId}/reviews",new {requestKey=key,sha});
     var duplicate=await Post($"projects/{project.ProjectId}/reviews",new {requestKey=key,sha});
@@ -236,6 +270,10 @@ try
     await Post("login",new {password="1"});
     Check((await Get("projects"))["statuses"]![0]!["running"]!.GetValue<bool>(),"signing out does not stop server monitoring");
     Check((await http.PostAsJsonAsync($"projects/{project.ProjectId}/delete",new {revision=(long)(await Get("projects"))["revision"]!})).StatusCode==HttpStatusCode.Conflict,"running project cannot be deleted");
+    var runningModels = await Get("models");
+    Check((await http.PostAsJsonAsync("models", new { revision = (string)runningModels["revision"]!, activeProfile = "",
+        profiles = Array.Empty<ModelProfile>(), clearKeys = Array.Empty<string>() })).StatusCode == HttpStatusCode.Conflict &&
+        (await Get("models"))["profiles"]!.AsArray().Count == 1, "last model cannot be removed while a project is running");
     await Post($"projects/{project.ProjectId}/stop",new {});
     Check((string)(await Get("jobs/"+(string)monitoring!["id"]!))["status"]! == "canceled","explicit Stop persists canceled job");
     var interrupted = await Post($"projects/{project.ProjectId}/start",new {requestKey=Guid.NewGuid().ToString()});

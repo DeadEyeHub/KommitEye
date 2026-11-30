@@ -36,6 +36,7 @@ public sealed class ConfigurationStore
         ValidateProjects(catalog);
         foreach (var project in catalog.Projects)
         {
+            project.ReviewExclusions = new ReviewPathRules(project.ReviewExclusions).Text;
             project.DisplayName = (project.DisplayName ?? "").Trim();
             if (project.DisplayName.Length > 80 || project.DisplayName.Any(char.IsControl))
                 throw new InvalidDataException("Project name must be at most 80 characters without control characters.");
@@ -89,6 +90,7 @@ public sealed class ConfigurationStore
                     settings.PollIntervalSeconds = Math.Clamp(seconds, 5, 86_400);
                     break;
                 case "retry_partial_review" when bool.TryParse(value, out var retryPartial): settings.RetryPartialReview = retryPartial; break;
+                case "review_exclusions": settings.ReviewExclusions = System.Text.Json.JsonSerializer.Deserialize<string>(value) ?? ""; break;
                 case "auto_start" when bool.TryParse(value, out var autoStart): settings.AutoStart = autoStart; break;
                 case "pull_enabled" when bool.TryParse(value, out var enabled):
                     settings.PullEnabled = enabled;
@@ -125,6 +127,7 @@ public sealed class ConfigurationStore
     {
         if (!WritesEnabled) return;
         _ = new DailyModelSchedule(settings);
+        settings.ReviewExclusions = new ReviewPathRules(settings.ReviewExclusions).Text;
         if (File.Exists(ProjectsPath))
         {
             var catalog = LoadProjects();
@@ -139,6 +142,7 @@ public sealed class ConfigurationStore
         var text = new StringBuilder()
             .AppendLine($"repository_path={settings.RepositoryPath}")
             .AppendLine($"branch_ref={settings.BranchRef}")
+            .AppendLine($"review_exclusions={System.Text.Json.JsonSerializer.Serialize(settings.ReviewExclusions)}")
             .AppendLine($"poll_interval_seconds={settings.PollIntervalSeconds.ToString(CultureInfo.InvariantCulture)}")
             .AppendLine($"auto_start={settings.AutoStart.ToString().ToLowerInvariant()}")
             .AppendLine($"pull_enabled={settings.PullEnabled.ToString().ToLowerInvariant()}")

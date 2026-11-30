@@ -38,17 +38,21 @@ class Program
         Field<CheckBox>("FetchSubmodulesCheckBox").IsChecked = true;
         Field<CheckBox>("FetchSubmodulesAlwaysCheckBox").IsChecked = true;
         interval.Text = "90";
+        Field<TextBox>("ReviewExclusionsTextBox").Text = "*.html\n!web/index.html";
         Field<CheckBox>("PullEnabledCheckBox").IsChecked = false;
         Call("SaveAuthenticationPreferences");
         Check(File.ReadAllText(projectFile) == original, "editing does not persist preferences");
         Apply("project");
         Check(store.LoadSettings().AutoStart && store.LoadSettings().PollIntervalSeconds == 90 && !store.LoadSettings().PullEnabled, "Apply saves fields and checkboxes");
         Check(store.LoadSettings().FetchSubmodules && store.LoadSettings().FetchSubmodulesAlways, "Apply saves always-fetch submodule setting");
+        Check(store.LoadSettings().ReviewExclusions == "*.html\n!web/index.html", "Apply saves ordered review exclusions");
+        Field<TextBox>("ReviewExclusionsTextBox").Text = "discard/";
         interval.Text = "invalid";
         try { Apply("project"); throw new Exception("invalid accepted"); } catch (InvalidOperationException) { }
         Check(store.LoadSettings().PollIntervalSeconds == 90, "failed validation preserves committed settings");
         Call("RestoreSavedSettings", "project");
         Check(interval.Text == "90", "Cancel restores last applied values");
+        Check(Field<TextBox>("ReviewExclusionsTextBox").Text.Replace("\r\n", "\n") == "*.html\n!web/index.html", "Cancel restores exclusion rules");
         var prompt = Field<TextBox>("PromptTextBox");
         var oldPrompt = store.LoadPrompt();
         prompt.Text = "Draft prompt";

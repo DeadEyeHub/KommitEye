@@ -38,6 +38,7 @@ public partial class ReportsWindow : Window
             new Option("skipped", Localization.Text("Skipped — review incomplete", "Пропущен — проверка не завершена")),
             new Option("failed", Localization.Text("Review failed", "Ошибка проверки")),
             new Option("empty", Localization.Text("Empty diff", "Нет изменений")),
+            new Option("excluded", Localization.Text("All files excluded", "Все файлы исключены")),
             new Option("unknown", Localization.Text("Unknown", "Не определено")) };
         OutcomeBox.SelectedIndex = 0;
         RefreshButton.Content = Localization.Text("Refresh", "Обновить");

@@ -50,7 +50,7 @@ public sealed class SettingsApi(ConfigurationStore configuration, ModelClient mo
     public object Models()
     {
         var models = configuration.LoadModels();
-        return new { revision = Revision(models), activeProfile = models.ActiveProfile,
+        return new { revision = Revision(models), activeProfile = models.ActiveProfile, defaultProfile = new ModelProfile(),
             profiles = models.Profiles.Select(p => new { profile = Redact(p), apiKeyConfigured = p.ApiKey.Length > 0 }) };
     }
     private static ModelProfile Redact(ModelProfile profile) { var copy = profile.Clone(); copy.ApiKey = ""; return copy; }
@@ -61,7 +61,8 @@ public sealed class SettingsApi(ConfigurationStore configuration, ModelClient mo
         {
             var old = configuration.LoadModels();
             if (update.Revision != Revision(old)) throw new InvalidOperationException("Models changed. Reload before saving.");
-            if (update.Profiles.Count == 0 || update.Profiles.Select(p => p.Name).Distinct().Count() != update.Profiles.Count || !update.Profiles.Any(p => p.Name == update.ActiveProfile))
+            if (update.Profiles.Select(p => p.Name).Distinct().Count() != update.Profiles.Count ||
+                (update.Profiles.Count == 0 ? update.ActiveProfile != "" : !update.Profiles.Any(p => p.Name == update.ActiveProfile)))
                 throw new ArgumentException("Choose an active profile with a unique name.");
             var result = new ModelsConfiguration { ActiveProfile = update.ActiveProfile };
             foreach (var profile in update.Profiles)
@@ -73,8 +74,7 @@ public sealed class SettingsApi(ConfigurationStore configuration, ModelClient mo
                 if (profile.ApiKey.Length == 0 && !update.ClearKeys.Contains(profile.Name)) profile.ApiKey = old.Profiles.FirstOrDefault(p => p.Name == profile.Name)?.ApiKey ?? "";
                 result.Profiles.Add(profile);
             }
-            configuration.SaveModels(result);
-            await coordinator.UpdateModelAsync(result.Profiles.Single(p => p.Name == result.ActiveProfile));
+            await coordinator.SaveModelsAsync(result);
             return Results.Ok();
         }
         finally { _gate.Release(); }

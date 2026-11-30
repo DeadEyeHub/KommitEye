@@ -21,6 +21,21 @@ void Check(bool value, string message) { if (!value) throw new Exception(message
 var clock = DateTimeOffset.UtcNow;
 var access = new AuthorAccess(Path.Combine(root, "unit"), new FixtureProtector(), () => clock);
 var settings = new AuthorPortalSettings { Enabled = true, PublicUrl = "http://localhost", MaxAttempts = 2 };
+foreach (var origin in new[] { "http://192.168.1.20:5080", "http://reviews.example.invalid", "https://reviews.example.invalid" })
+{
+    (settings with { PublicUrl = origin }).Validate();
+    OAuthOperations.ValidateGoogleRedirectUri(origin + "/api/v1/oauth/google/callback");
+    Check(true, "mail links and OAuth callbacks allow " + origin);
+}
+foreach (var origin in new[] { "ftp://reviews.example.invalid", "http://reviews.example.invalid/path", "http://user:password@reviews.example.invalid" })
+{
+    try { (settings with { PublicUrl = origin }).Validate(); throw new Exception("Invalid public origin accepted"); }
+    catch (ArgumentException) { }
+}
+try { OAuthOperations.ValidateGoogleRedirectUri("ftp://reviews.example.invalid/api/v1/oauth/google/callback"); throw new Exception("Invalid callback scheme accepted"); }
+catch (MailProviderException) { }
+try { OAuthOperations.ValidateGoogleRedirectUri("http://reviews.example.invalid/wrong"); throw new Exception("Invalid callback path accepted"); }
+catch (MailProviderException) { }
 access.Update(settings, 0);
 var issued = access.Issue("a@example.invalid")!.Value;
 Check(access.Issue("a@example.invalid") is null, "resend interval enforced");

@@ -256,6 +256,7 @@ public partial class MainWindow : Window
         FetchSubmodulesCheckBox.IsChecked = settings.FetchSubmodules;
         FetchSubmodulesAlwaysCheckBox.IsChecked = settings.FetchSubmodulesAlways;
         RetryPartialReviewCheckBox.IsChecked = settings.RetryPartialReview;
+        ReviewExclusionsTextBox.Text = settings.ReviewExclusions;
         UpdateSubmodulesCheckBox.IsChecked = settings.UpdateSubmodulesAfterAdvance;
         QuietHoursCheckBox.IsChecked = settings.QuietHoursEnabled;
         QuietStartTextBox.Text = settings.QuietHoursStart;
@@ -312,6 +313,11 @@ public partial class MainWindow : Window
         IntervalLabel.Text = Localization.Text("Interval, seconds", "Интервал, секунд");
         ReceiveChangesLabel.Text = Localization.Text("Receive changes", "Получение изменений");
         RetryPartialReviewCheckBox.Content = Localization.Text("Retry model response errors after saving packet progress", "Автоповтор после ошибки ответа модели при сохранённых пакетах");
+        ReviewExclusionsLabel.Content = Localization.Text("Review exclusions", "Исключения из проверки");
+        System.Windows.Automation.AutomationProperties.SetName(ReviewExclusionsTextBox, ReviewExclusionsLabel.Content.ToString());
+        ReviewExclusionsHelp.Text = Localization.Text(
+            "One rule per line; case-sensitive paths from the repository root. generated/ — skip folder; assets/*.png — PNGs in folder and subfolders; *.html — HTML everywhere; !web/index.html — include this file. Last matching rule wins. Empty = review everything.",
+            "По одному правилу на строку; пути от корня репозитория, с учётом регистра. generated/ — пропустить папку; assets/*.png — PNG в папке и подпапках; *.html — HTML везде; !web/index.html — проверить этот файл. Последнее совпадение важнее. Пустое поле — проверять всё.");
         UpdateSubmodulesCheckBox.Content = Localization.Text("Update submodules after branch advancement", "Обновлять сабмодули после продвижения ветки");
         UpdateSubmodulesCheckBox.ToolTip = Localization.Text("Fast-forward only, not rebase. Enabled by default: local recursive checkout without fetch or force. If disabled, modules stay at old SHAs; later advancement may require manual alignment. Dirty-file protection remains enabled.", "Только fast-forward, не rebase. По умолчанию включено: локальный рекурсивный checkout без fetch и force. Если выключить, сабмодули останутся на старых SHA; следующее продвижение может потребовать ручного обновления. Защита изменённых файлов сохраняется.");
         QuietHoursCheckBox.Content = Localization.Text("Do not run model (local time):", "Не запускать модель (местное время):");
@@ -1139,6 +1145,7 @@ public partial class MainWindow : Window
             FetchSubmodules = FetchSubmodulesCheckBox.IsChecked == true,
             FetchSubmodulesAlways = FetchSubmodulesAlwaysCheckBox.IsChecked == true,
             RetryPartialReview = RetryPartialReviewCheckBox.IsChecked == true,
+            ReviewExclusions = new ReviewPathRules(ReviewExclusionsTextBox.Text).Text,
             UpdateSubmodulesAfterAdvance = UpdateSubmodulesCheckBox.IsChecked == true,
             QuietHoursEnabled = QuietHoursCheckBox.IsChecked == true,
             QuietHoursStart = QuietStartTextBox.Text.Trim(), QuietHoursEnd = QuietEndTextBox.Text.Trim(),
@@ -1482,6 +1489,8 @@ public partial class MainWindow : Window
             ? Localization.Text("Review failed; inspect the report.", "Проверка завершилась с ошибкой; смотрите отчёт.")
             : reviewed.EmptyDiff
             ? Localization.Text("Empty diff; no model request.", "Пустой diff; без запроса к модели.")
+            : reviewed.AllFilesExcluded
+            ? Localization.Text("All files excluded; no model request.", "Все файлы исключены; без запроса к модели.")
             : reviewed.NeedsVerificationCount > 0
             ? Localization.Format("Confirmed: {0}, needs verification: {1}.", "Подтверждено: {0}, требует проверки: {1}.",
                 reviewed.FindingCount, reviewed.NeedsVerificationCount)

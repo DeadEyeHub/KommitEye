@@ -13,6 +13,7 @@ public sealed class AppSettings
     public string DisplayName { get; set; } = "";
     public string RepositoryPath { get; set; } = string.Empty;
     public string BranchRef { get; set; } = string.Empty;
+    public string ReviewExclusions { get; set; } = string.Empty;
     public int PollIntervalSeconds { get; set; } = 60;
     public bool RetryPartialReview { get; set; }
     public bool AutoStart { get; set; }

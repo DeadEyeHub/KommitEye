@@ -2,13 +2,9 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import {
   t,
-  language,
-  requestId,
-  Field,
   ObjectFields,
   Action,
   Heading,
-  Modal,
   type Data,
 } from "../ui";
 export function Models() {
@@ -17,18 +13,22 @@ export function Models() {
     [message, setMessage] = useState(""),
     [available, setAvailable] = useState<Data[]>([]),
     [clearKeys, setClearKeys] = useState<string[]>([]);
-  const load = () =>
-    api("/models")
-      .then(setData)
-      .catch((e) => setMessage(e.message));
+  const load = async () => {
+    const next = await api("/models");
+    setData(next);
+    setIndex((current) => Math.max(0, Math.min(current, next.profiles.length - 1)));
+    setClearKeys([]);
+    setAvailable([]);
+  };
   useEffect(() => {
-    void load();
+    void load().catch((e) => setMessage(e.message));
   }, []);
   if (!data) return <p>{message || t("Загрузка…", "Loading…")}</p>;
   const profile = data.profiles[index]?.profile;
   const setProfile = (value: Data) =>
     setData({
       ...data,
+      activeProfile: data.activeProfile === profile?.name ? value.name : data.activeProfile,
       profiles: data.profiles.map((p: Data, i: number) =>
         i === index ? { ...p, profile: value } : p,
       ),
@@ -45,10 +45,12 @@ export function Models() {
       <section className="panel">
         <div className="buttons">
           <select
-            aria-label="Model profile"
+            aria-label={t("Профиль модели", "Model profile")}
+            disabled={!profile}
             value={index}
-            onChange={(e) => setIndex(Number(e.target.value))}
+            onChange={(e) => { setIndex(Number(e.target.value)); setAvailable([]); }}
           >
+            {data.profiles.length === 0 && <option value={0}>{t("Нет профилей", "No profiles")}</option>}
             {data.profiles.map((p: Data, i: number) => (
               <option key={i} value={i}>
                 {p.profile.name}
@@ -57,19 +59,40 @@ export function Models() {
           </select>
           <button
             onClick={() => {
-              const next = structuredClone(profile || { parameters: {} });
-              next.name = "profile-" + (data.profiles.length + 1);
+              const next = structuredClone(profile || data.defaultProfile);
+              let number = 1;
+              while (data.profiles.some((p: Data) => p.profile.name === "profile-" + number)) number++;
+              next.name = "profile-" + number;
               next.apiKey = "";
               setData({
                 ...data,
+                activeProfile: data.activeProfile || next.name,
                 profiles: [...data.profiles, { profile: next }],
               });
               setIndex(data.profiles.length);
+              setAvailable([]);
+              setMessage("");
             }}
           >
             {t("Добавить профиль", "Add profile")}
           </button>
+          <button className="danger" disabled={!profile} onClick={() => {
+            const remaining = data.profiles.filter((_: Data, i: number) => i !== index);
+            const nextIndex = Math.max(0, Math.min(index, remaining.length - 1));
+            setData({ ...data, profiles: remaining,
+              activeProfile: data.activeProfile === profile.name ? remaining[nextIndex]?.profile.name || "" : data.activeProfile });
+            setClearKeys((keys) => [...new Set([...keys, profile.name])]);
+            setIndex(nextIndex);
+            setAvailable([]);
+            setMessage(t("Удаление применится после сохранения. Чтобы вернуть профиль, нажмите «Отмена».",
+              "Deletion takes effect after saving. Choose Cancel to restore the profile."));
+          }}>
+            {t("Удалить профиль", "Delete profile")}
+          </button>
         </div>
+        {!profile && <p className="empty">{t(
+          "Профилей моделей нет. Добавьте профиль для запуска проверок. Последний профиль можно удалить после остановки всех проектов.",
+          "No model profiles. Add a profile to start reviews. Stop all projects before deleting the last profile.")}</p>}
         {profile && (
           <>
             <div className="form-grid">
@@ -173,21 +196,6 @@ export function Models() {
             <div className="buttons">
               <Action
                 onClick={async () => {
-                  await api("/models", {
-                    revision: data.revision,
-                    activeProfile: data.activeProfile,
-                    profiles: data.profiles.map((p: Data) => p.profile),
-                    clearKeys,
-                  });
-                  await load();
-                  setClearKeys([]);
-                  setMessage(t("Сохранено", "Saved"));
-                }}
-              >
-                {t("Сохранить", "Save")}
-              </Action>
-              <Action
-                onClick={async () => {
                   await api("/models/test", profile);
                   setMessage(
                     t("Модель отвечает", "Model connection successful"),
@@ -199,6 +207,19 @@ export function Models() {
             </div>
           </>
         )}
+        <div className="buttons">
+          <Action onClick={async () => {
+            await api("/models", {
+              revision: data.revision,
+              activeProfile: data.activeProfile,
+              profiles: data.profiles.map((p: Data) => p.profile),
+              clearKeys,
+            });
+            await load();
+            setMessage(t("Сохранено", "Saved"));
+          }}>{t("Сохранить", "Save")}</Action>
+          <Action onClick={async () => { await load(); setMessage(""); }}>{t("Отмена", "Cancel")}</Action>
+        </div>
         <p role="status">{message}</p>
       </section>
     </>

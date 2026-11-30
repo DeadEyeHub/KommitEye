@@ -215,6 +215,10 @@ firewall changes, service installation or real email sending is performed by bui
   Start monitoring again to resume the saved cursor. This avoids silent Git writes
   or duplicate analysis on startup.
 - Project settings cannot be changed while running. Save conflicts return HTTP 409.
+- In Models, **Delete profile** removes the selected profile from the draft. **Save**
+  applies the deletion; **Cancel** reloads saved profiles. Deleting the active profile
+  selects a remaining one. Stop all projects before deleting the last profile; add
+  a new profile before starting reviews again. An in-progress review keeps its model.
   Model and prompt forms keep a revision token and reject stale saves. Passwords
   and API keys are omitted from read responses; blank inputs preserve saved values.
 - The SQLite run history and existing report/mail files are separate persistence
@@ -239,7 +243,7 @@ on the target server; copying settings does not copy repositories or SSH keys.
 ### Commit author portal
 
 The administrator's **Author portal** section enables `/author` and configures
-the public server origin used in email links (HTTPS, or localhost HTTP for development).
+the public server origin used in email links (HTTP or HTTPS, including LAN addresses).
 It also controls code lifetime (1–60 minutes), resend interval (30–3600 seconds),
 emails per address per hour (1–30), code attempts (1–10), lockout duration
 (1–1440 minutes), and fixed session lifetime (1–720 hours). Saving these settings
@@ -293,10 +297,10 @@ Google supports two setups:
    in the browser on that server computer. Existing saved tokens subsequently work
    without an interactive session.
 2. Web OAuth JSON: set `KOMMITEYE_GOOGLE_REDIRECT_URI` to the registered callback
-   ending `/api/v1/oauth/google/callback`. It must use HTTPS, except localhost HTTP.
+   ending `/api/v1/oauth/google/callback`. KommitEye accepts HTTP or HTTPS.
    The authorization link is displayed in the client, and callback state is checked
-   once with a bounded lifetime. A bare LAN HTTP IP is not a valid Google Web OAuth
-   deployment. Do not replace provider redirect validation with a permissive proxy.
+   once with a bounded lifetime. Register the exact callback with the provider;
+   the provider's own redirect requirements still apply.
 
 `Install-Service.ps1` uses `NT SERVICE\KommitEye` without a password and invokes the server to create
 `%ProgramData%\KommitEye\Server\server.json` if absent. It preserves all folder permissions and uses machine-scoped DPAPI for new service

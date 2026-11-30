@@ -310,8 +310,8 @@ function OAuth({
       <p className="muted">
         {provider === "gmail"
           ? t(
-              "Desktop OAuth: вход на компьютере сервера. Для службы настройте Web OAuth и HTTPS callback на сервере.",
-              "Desktop OAuth signs in on the server computer. For services, configure Web OAuth and an HTTPS callback on the server.",
+              "Desktop OAuth: вход на компьютере сервера. Для службы настройте Web OAuth и HTTP- или HTTPS-callback на сервере, зарегистрированный у провайдера.",
+              "Desktop OAuth signs in on the server computer. For services, configure Web OAuth and an HTTP or HTTPS callback registered with the provider.",
             )
           : t(
               "Разрешите public client flows в настройках приложения Microsoft.",

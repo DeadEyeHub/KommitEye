@@ -82,6 +82,7 @@ export function Projects({ tick }: { tick: number }) {
       pollIntervalSeconds: 60,
       autoStart: false,
       retryPartialReview: false,
+      reviewExclusions: "",
       pullEnabled: true,
       fetchSubmodules: false,
       fetchSubmodulesAlways: false,
@@ -160,6 +161,18 @@ export function Projects({ tick }: { tick: number }) {
               </select>
             </label>
           </div>
+          <label className="field">
+            <span>{t("Исключения из проверки", "Review exclusions")}</span>
+            <textarea rows={6} maxLength={65536} spellCheck={false}
+              aria-describedby="review-exclusions-help"
+              value={edit.reviewExclusions || ""}
+              placeholder={"generated/\nassets/*.png\n*.html\n!web/index.html"}
+              onChange={(e) => setEdit({ ...edit, reviewExclusions: e.target.value })} />
+          </label>
+          <p id="review-exclusions-help" className="muted">
+            {t("По одному правилу на строку. Пути от корня репозитория, с учётом регистра. generated/ — вся папка; assets/*.png — PNG в папке и подпапках; *.html — HTML везде; !web/index.html — проверить этот файл. Последнее совпавшее правило имеет приоритет. Пустое поле — проверять всё.",
+              "One rule per line. Paths are relative to the repository root and case-sensitive. generated/ skips a folder; assets/*.png skips PNGs in that folder and subfolders; *.html skips HTML everywhere; !web/index.html includes that file. The last matching rule wins. Leave empty to review everything.")}
+          </p>
           <div className="buttons">
             <Action
               onClick={async () => {

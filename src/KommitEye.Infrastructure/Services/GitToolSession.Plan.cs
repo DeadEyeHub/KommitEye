@@ -11,6 +11,7 @@ internal sealed record ReviewPacket(string Path, string Patch, string References
 }
 internal sealed record CommitReviewPlan(string? Parent, string Map, List<ReviewPacket> Packets) : IAsyncDisposable
 {
+    internal string ExclusionRules { get; init; } = "";
     [System.Text.Json.Serialization.JsonIgnore]
     internal string[] StreamPaths { get; init; } = [];
     internal int FileCount { get; init; }
@@ -30,7 +31,7 @@ public sealed partial class GitToolSession
         if (_referenceSearchTimedOut) return null;
         try
         {
-            var result = await GitService.ReadPageAsync(_repository, 0, limit, token,
+            var result = await ReadFilteredPageAsync(0, limit, token,
                 trace => { if (trace.Stage == "started") log?.Invoke($"Searching packet references for {path}."); },
                 _parameters.GitSearchTimeoutSeconds, ["grep", "-n", "-I", "-F", "-w", .. symbols.SelectMany(s => new[] { "-e", s }), Sha, "--"]);
             if (result.ExitCode is not (0 or 1)) throw new GitException("Cannot search for consumers of " + path + ": " + result.Error);
@@ -58,6 +59,7 @@ public sealed partial class GitToolSession
     internal async Task<(GitToolSession Session, string Path)> LocateAuditFileAsync(string path, CancellationToken token)
     {
         ValidateModulePath(path);
+        if (!IncludesFile(path)) throw new GitToolQueryException("File excluded by project review rules.");
         var module = _links.Keys.FirstOrDefault(link => path.StartsWith(link + "/", StringComparison.Ordinal));
         if (module == null) return (this, path);
         var child = await ResolveSubmoduleAsync(module, token, null);
@@ -130,6 +132,7 @@ public sealed partial class GitToolSession
         string description, CancellationToken token)
     {
         ValidateModulePath(path);
+        if (!IncludesFile(path)) return [];
         var names = DiffArguments(true).ToList();
         names.Insert(names.IndexOf("--name-status"), "-z");
         var listing = await GitService.ReadPageAsync(_repository, 0, 4096, token, null, _parameters.GitChangedFilesTimeoutSeconds, [.. names, path]);
@@ -176,7 +179,7 @@ public sealed partial class GitToolSession
 
     internal async Task<CommitReviewPlan?> CreateReviewPlanAsync(CancellationToken token, Action<string>? log)
     {
-        var probe = await GitService.ReadPageAsync(_repository, 0, PageSize, token, null, _parameters.GitDiffTimeoutSeconds, DiffArguments(false));
+        var probe = await ReadFilteredPageAsync(0, PageSize, token, null, _parameters.GitDiffTimeoutSeconds, DiffArguments(false));
         if (probe.ExitCode != 0) throw new GitException("Cannot measure reviewed patch. " + probe.Error);
         if (!probe.HasMore) return null;
         await LoadSubmodulesAsync(token, null);
@@ -184,7 +187,7 @@ public sealed partial class GitToolSession
 
         var names = DiffArguments(true).ToList();
         names.Insert(names.IndexOf("--name-status"), "-z");
-        var listing = await GitService.ReadPageAsync(_repository, 0, 4000, token, null, _parameters.GitChangedFilesTimeoutSeconds, names.ToArray());
+        var listing = await ReadFilteredPageAsync(0, 4000, token, null, _parameters.GitChangedFilesTimeoutSeconds, names.ToArray());
         if (listing.ExitCode != 0) throw new GitException("Cannot enumerate review paths. " + listing.Error);
         if (listing.HasMore) return null;
         var fields = listing.Output.Split('\0');
@@ -216,7 +219,7 @@ public sealed partial class GitToolSession
                     ValidatedPackets = 0;
                     _streamPending = true;
                     var plan = new CommitReviewPlan(_parent, map.ToString(), packets) {
-                        StreamPaths = paths.ToArray(), FileCount = (fields.Length - 1) / 2, FirstStream = probeFile
+                        StreamPaths = paths.ToArray(), FileCount = (fields.Length - 1) / 2, FirstStream = probeFile, ExclusionRules = ExclusionRules
                     };
                     transferred = true;
                     return plan;
@@ -243,7 +246,7 @@ public sealed partial class GitToolSession
         }
         PlannedPackets = packets.Count;
         ValidatedPackets = 0;
-        return new(_parent, map.ToString(), packets);
+        return new(_parent, map.ToString(), packets) { ExclusionRules = ExclusionRules };
     }
 
     private static IEnumerable<string> SplitPatch(string path, string status, string patch)

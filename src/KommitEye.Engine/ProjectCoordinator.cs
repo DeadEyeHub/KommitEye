@@ -95,6 +95,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             ValidateProjectSelection(project);
             if (project.PollIntervalSeconds is < 5 or > 86400) throw new ArgumentException("Polling interval must be 5–86400 seconds.");
             _ = new DailyModelSchedule(project);
+            project.ReviewExclusions = new ReviewPathRules(project.ReviewExclusions).Text;
             if (string.IsNullOrWhiteSpace(project.RepositoryPath)) throw new ArgumentException("Enter a repository path on the server.");
             var git = new GitService();
             await git.ValidateRepositoryAsync(project.RepositoryPath, default);
@@ -247,10 +248,18 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         }
         finally { _commands.Release(); }
     }
-    public async Task UpdateModelAsync(ModelProfile profile)
+    public async Task SaveModelsAsync(ModelsConfiguration models)
     {
         await _commands.WaitAsync();
-        try { foreach (var runtime in _runtimes.Values) runtime.Runner.UpdateProfile(profile); }
+        try
+        {
+            var profile = models.Profiles.SingleOrDefault(p => p.Name == models.ActiveProfile);
+            if (profile == null && _runtimes.Values.Any(r => r.Task is { IsCompleted: false }))
+                throw new InvalidOperationException("Stop all projects before deleting the last model profile.");
+            _configuration.SaveModels(models);
+            if (profile != null)
+                foreach (var runtime in _runtimes.Values) runtime.Runner.UpdateProfile(profile);
+        }
         finally { _commands.Release(); }
     }
     public object Usage()

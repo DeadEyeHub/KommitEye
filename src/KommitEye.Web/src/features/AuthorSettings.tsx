@@ -130,8 +130,8 @@ export function AuthorSettings() {
           </label>
           <p className="muted">
             {t(
-              "Укажите доступный авторам HTTPS-адрес без пути. Кабинет откроется по адресу /author.",
-              "Enter an HTTPS address reachable by authors, without a path. The portal is available at /author.",
+              "Укажите доступный авторам HTTP- или HTTPS-адрес без пути. Кабинет откроется по адресу /author.",
+              "Enter an HTTP or HTTPS address reachable by authors, without a path. The portal is available at /author.",
             )}
           </p>
           <h2>{t("Вход по коду", "Email code sign-in")}</h2>

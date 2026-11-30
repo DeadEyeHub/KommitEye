@@ -70,6 +70,12 @@ public sealed class OAuthOperations(ISecretProtector protector) : IAsyncDisposab
         return true;
     }
     public async ValueTask DisposeAsync() { _stop.Cancel(); if (_task is not null) await _task; _stop.Dispose(); }
+    public static void ValidateGoogleRedirectUri(string redirect)
+    {
+        if (!Uri.TryCreate(redirect, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
+            uri.AbsolutePath != "/api/v1/oauth/google/callback")
+            throw new MailProviderException("Google redirect must use HTTP or HTTPS and /api/v1/oauth/google/callback.");
+    }
     private sealed class ServerGoogleClient(OAuthOperations owner) : IGoogleOAuthClient
     {
         private readonly GoogleOAuthClient _tokens = new();
@@ -84,8 +90,7 @@ public sealed class OAuthOperations(ISecretProtector protector) : IAsyncDisposab
                 owner.Update("waiting", "Complete Google sign-in in the browser on the server computer.");
                 return await _tokens.ConnectAsync(client, token);
             }
-            if (!Uri.TryCreate(redirect, UriKind.Absolute, out var uri) || uri.Scheme != "https" && !(uri.IsLoopback && uri.Scheme == "http") || uri.AbsolutePath != "/api/v1/oauth/google/callback")
-                throw new MailProviderException("Google redirect must use HTTPS (or localhost HTTP) and /api/v1/oauth/google/callback.");
+            ValidateGoogleRedirectUri(redirect);
             using var flow = new GoogleAuthorizationCodeFlow(new GoogleAuthorizationCodeFlow.Initializer
             { ClientSecrets = client, Scopes = ["openid", "email", GoogleOAuthClient.SendScope] });
             var state = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

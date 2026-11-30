@@ -94,6 +94,7 @@ public partial class MainWindow
             FetchSubmodules = FetchSubmodulesCheckBox.IsChecked == true,
             FetchSubmodulesAlways = FetchSubmodulesAlwaysCheckBox.IsChecked == true,
             RetryPartialReview = RetryPartialReviewCheckBox.IsChecked == true,
+            ReviewExclusions = ReviewExclusionsTextBox.Text,
             UpdateSubmodulesAfterAdvance = UpdateSubmodulesCheckBox.IsChecked == true,
             QuietHoursEnabled = QuietHoursCheckBox.IsChecked == true,
             QuietHoursStart = QuietStartTextBox.Text.Trim(), QuietHoursEnd = QuietEndTextBox.Text.Trim(),

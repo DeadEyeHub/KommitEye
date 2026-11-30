@@ -179,6 +179,37 @@ keeps the window open; **OK** saves and closes it. **Cancel** or closing the win
 discards edits since the last Apply, including checkbox changes. Model and prompt
 changes affect subsequent reviews, not an active request.
 
+## Project review exclusions
+
+In **Project → Review exclusions** (Desktop or Web), enter one rule per line:
+
+```text
+generated/
+assets/*.png
+*.html
+!web/index.html
+```
+
+These rules skip the `generated` folder, PNG files anywhere under `assets`, and
+HTML files throughout the repository, but still review `web/index.html`.
+Paths are relative to the repository root and case-sensitive on every platform.
+Folder rules end in `/` and include subfolders. A filename without a folder
+matches anywhere; a literal path such as `web/index.html` matches that exact file.
+`*` matches characters within a filename, `?` matches one character, and `**`
+can span folders. A folder plus filename mask, such as `assets/*.png`, includes
+that folder's descendants. Prefix a rule with `!` to include matching files again,
+even inside an excluded folder. The last matching rule wins. Blank lines and
+lines starting with `#` are ignored; an empty field reviews everything.
+
+Rules apply before patch preparation and also to model file reads and searches,
+including the parent revision and changed submodules (using paths from the main
+repository root). Excluded contents do not consume model context. Reports list
+excluded changed files; an entirely excluded commit is recorded as **All files
+excluded**, without a model request, and automatic monitoring advances normally.
+The result for a mixed commit applies only to included files. Rule changes apply
+to subsequent reviews and invalidate saved packet progress for a changed scope;
+already saved reports are not automatically re-reviewed.
+
 ## Reports and SQLite storage
 
 Desktop and Service store reports in `reports.db` inside their data directory.

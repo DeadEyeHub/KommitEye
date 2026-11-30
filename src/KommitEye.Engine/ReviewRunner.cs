@@ -597,9 +597,11 @@ public sealed class ReviewRunner
         ModelProfile profile, string repositoryIdentity, PacketCheckpoint checkpoint, CancellationToken cancellationToken)
     {
         Emit(ReviewStage.PreparingDiff, profile, sha);
-        using var tools = await GitToolSession.CreateAsync(repositoryPath, sha, cancellationToken, profile.Parameters);
-        var result = new ReviewResult { EmptyDiff = await tools.IsEmptyAsync(cancellationToken) };
-        if (!result.EmptyDiff)
+        var exclusions = new ReviewPathRules((_manualReviewActive ? _diagnosticSettings : _updatedSettings ?? _diagnosticSettings)?.ReviewExclusions);
+        using var tools = await GitToolSession.CreateAsync(repositoryPath, sha, cancellationToken, profile.Parameters, exclusions.Text);
+        var empty = await tools.IsEmptyAsync(cancellationToken);
+        var result = new ReviewResult { EmptyDiff = empty && tools.ExcludedPaths.Count == 0, AllFilesExcluded = empty && tools.ExcludedPaths.Count > 0 };
+        if (!empty)
         {
             var response = await _model.ReviewAsync(profile, tools, branch, _configuration.LoadPrompt(), cancellationToken,
                 stage => Emit(stage, profile, sha, stage == ReviewStage.AgentStarted
@@ -609,8 +611,12 @@ public sealed class ReviewRunner
                 beforeRequest: () => _schedule.Check(_localNow()), checkpoint: checkpoint);
             Emit(ReviewStage.Parsing, profile, sha);
             result = ReviewParser.Parse(response);
+            result.Findings.RemoveAll(f => !exclusions.Includes(f.File));
+            result.NeedsVerification.RemoveAll(f => !exclusions.Includes(f.File));
         }
-
+        result.ExcludedFiles.AddRange(tools.ExcludedPaths);
+        if (result.ExcludedFiles.Count > 0)
+            Publish(Log, Localization.Format("Files excluded by project rules: {0}", "Файлов исключено правилами проекта: {0}", result.ExcludedFiles.Count));
         return result;
     }
 
@@ -668,7 +674,8 @@ public sealed class ReviewRunner
                 Short(sha), result.NeedsVerification.Count));
         Publish(Reviewed, new CommitReviewed(path, branch, sha, result.Findings.Count,
             result.UnstructuredResponse is not null, result.EmptyDiff, manual,
-            result.ReportMarkdown, result.RepositoryIdentity, result.AuthorEmail, NeedsVerificationCount: result.NeedsVerification.Count));
+            result.ReportMarkdown, result.RepositoryIdentity, result.AuthorEmail, NeedsVerificationCount: result.NeedsVerification.Count,
+            AllFilesExcluded: result.AllFilesExcluded));
     }
 
     private static void Publish<T>(Action<T>? handlers, T value)

@@ -27,6 +27,13 @@ public static class ReportRenderer
             text.AppendLine(Localization.Format("- Analysis duration: {0}", "- Длительность анализа: {0}", elapsed)).AppendLine();
         }
 
+        if (result.ExcludedFiles.Count > 0)
+        {
+            text.AppendLine(Localization.Text("### Files excluded by project rules", "### Файлы, исключённые правилами проекта")).AppendLine();
+            foreach (var path in result.ExcludedFiles) text.AppendLine($"- `{Escape(path)}`");
+            text.AppendLine().AppendLine(Localization.Text("The result applies only to files included in the review.", "Результат относится только к файлам, включённым в проверку.")).AppendLine();
+        }
+
         foreach (var finding in result.Findings)
         {
             var line = finding.Line?.ToString() ?? Localization.Text("line unknown", "строка неизвестна");
@@ -75,6 +82,8 @@ public static class ReportRenderer
             return Localization.Text("review failed; skipped: ", "проверка не выполнена; пропущен: ") + Escape(result.Failure);
         if (result.EmptyDiff)
             return Localization.Text("empty diff; no model request", "пустой diff; запрос к модели не выполнялся");
+        if (result.AllFilesExcluded)
+            return Localization.Text("all files excluded; no model request", "все файлы исключены; запрос к модели не выполнялся");
         if (result.NeedsVerification.Count > 0)
             return Localization.Format("confirmed: {0}, needs verification: {1}", "подтверждено: {0}, требует проверки: {1}",
                 result.Findings.Count, result.NeedsVerification.Count);

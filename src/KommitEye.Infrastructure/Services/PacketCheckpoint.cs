@@ -33,8 +33,9 @@ public sealed class PacketCheckpoint(string project, string repository, string b
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         _lease ??= new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite,
             FileShare.None, 1, FileOptions.DeleteOnClose);
+        var exclusions = plan.ExclusionRules;
         string Fingerprint(int protocol, object plan, object settings) => Hash(new { protocol, plan, profile.Name, profile.Model, profile.Endpoint,
-            Parameters = settings, prompt, Localization.Language });
+            Parameters = exclusions.Length == 0 ? settings : new { settings, exclusions }, prompt, Localization.Language });
         // Optional reference lookups can time out independently on each run at the same SHA.
         var evidence = new { plan.Parent, plan.Map, Packets = plan.Packets.Select(p => new { p.Path, p.Patch }) };
         var limits = profile.Parameters;

@@ -14,6 +14,7 @@ public sealed record ReviewReportEntry(long Id, string ReportName, string Reposi
         "failed" => Localization.Text("Review failed", "Ошибка проверки"),
         "skipped" => Localization.Text("Skipped — review incomplete", "Пропущен — проверка не завершена"),
         "empty" => Localization.Text("Empty diff", "Нет изменений"),
+        "excluded" => Localization.Text("All files excluded", "Все файлы исключены"),
         _ => Localization.Text("Unknown", "Не определено")
     };
 }
@@ -53,7 +54,7 @@ public sealed partial class ReportStore
         query = query?.Trim() ?? "";
         if (query.Length > 500) throw new ArgumentException("Search is limited to 500 characters.");
         if (offset < 0 || limit is < 1 or > 200) throw new ArgumentException("Invalid report page.");
-        if (outcome is not (null or "" or "bug" or "clean" or "failed" or "skipped" or "unknown" or "empty"))
+        if (outcome is not (null or "" or "bug" or "clean" or "failed" or "skipped" or "unknown" or "empty" or "excluded"))
             throw new ArgumentException("Unknown report outcome.");
         var order = sort switch
         {
@@ -91,6 +92,7 @@ public sealed partial class ReportStore
                         WHEN substr(r.failure,1,14)='[budget-skip] ' THEN 'skipped'
                         WHEN r.failure IS NOT NULL THEN 'failed'
                         WHEN r.empty_diff=1 THEN 'empty'
+                        WHEN EXISTS(SELECT 1 FROM excluded_reviews e WHERE e.review_id=r.id) THEN 'excluded'
                         WHEN EXISTS(SELECT 1 FROM findings f WHERE f.review_id=r.id) THEN 'bug'
                         WHEN r.unstructured_response IS NOT NULL OR EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'unknown'
                         ELSE 'clean'
@@ -128,6 +130,8 @@ public sealed partial class ReportStore
     {
         var result = LegacyField(markdown, "result")?.Trim();
         if (result is null) return "unknown";
+        if (result.Equals("all files excluded; no model request", StringComparison.OrdinalIgnoreCase) ||
+            result.Equals("все файлы исключены; запрос к модели не выполнялся", StringComparison.OrdinalIgnoreCase)) return "excluded";
         if (result.StartsWith("review failed; skipped:", StringComparison.OrdinalIgnoreCase) ||
             result.StartsWith("проверка не выполнена; пропущен:", StringComparison.OrdinalIgnoreCase)) return "failed";
         if (result.Equals("empty diff; no model request", StringComparison.OrdinalIgnoreCase) ||

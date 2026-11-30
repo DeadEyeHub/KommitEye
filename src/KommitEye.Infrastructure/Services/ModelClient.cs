@@ -111,6 +111,10 @@ public sealed partial class ModelClient
         progress?.Invoke(ReviewStage.AgentStarted);
         if (systemPrompt.Length > 32_000 || branch.Length > 4096)
             throw new InvalidDataException("Review instructions or branch context exceed input limits.");
+        if (tools.ExclusionRules.Length > 0)
+            systemPrompt += "\nProject review exclusions are enforced by the host before diff and search. " +
+                "git_file status=excluded means intentionally out of scope, not missing evidence or a tool error. " +
+                "Do not inspect or report findings for excluded files. Judge only included changes.";
         var protocol = """
             Mandatory review protocol (takes precedence over custom review preferences):
             Independently inspect the immutable reviewed SHA using native Git tools. No diff is supplied automatically.

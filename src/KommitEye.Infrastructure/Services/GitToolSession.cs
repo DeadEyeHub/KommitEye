@@ -67,7 +67,7 @@ public sealed partial class GitToolSession : IDisposable
             var args = session.DiffArguments(false).Select(a => a == "--patch" ? "--numstat" : a).ToArray();
             // Use the same immutable comparison as the reviewed diff, with a bounded file/size listing.
             args = args.Where(a => a != "-p" && !a.StartsWith("--unified=", StringComparison.Ordinal)).ToArray();
-            var listing = await GitService.ReadPageAsync(session._repository, 0, Math.Min(8000, remaining), token, null, session._parameters.GitChangedFilesTimeoutSeconds,
+            var listing = await session.ReadFilteredPageAsync(0, Math.Min(8000, remaining), token, null, session._parameters.GitChangedFilesTimeoutSeconds,
                 args);
             if (listing.ExitCode != 0) throw new GitException("Cannot collect skip-decision evidence: " + listing.Error);
             remaining -= listing.Output.Length + 512;
@@ -98,8 +98,9 @@ public sealed partial class GitToolSession : IDisposable
     public static Task<GitToolSession> CreateAsync(string repository, string sha, CancellationToken token, int snapshotMb = 0) =>
         CreateAsync(repository, sha, token, new ModelParameters { SnapshotMb = snapshotMb });
 
-    public static async Task<GitToolSession> CreateAsync(string repository, string sha, CancellationToken token, ModelParameters parameters)
+    public static async Task<GitToolSession> CreateAsync(string repository, string sha, CancellationToken token, ModelParameters parameters, string? reviewExclusions = null)
     {
+        var rules = new ReviewPathRules(reviewExclusions);
         var snapshotMb = parameters.SnapshotMb;
         if (snapshotMb is < 0 or > 1024) throw new ArgumentOutOfRangeException(nameof(snapshotMb));
         parameters = parameters.Clone();
@@ -122,7 +123,7 @@ public sealed partial class GitToolSession : IDisposable
         var parents = metadata.Output[..headerEnd].Split('\n').Where(line => line.StartsWith("parent ", StringComparison.Ordinal))
             .Select(line => line[7..]).ToArray();
         if (parents.Any(id => id.Length != 40 || !id.All(Uri.IsHexDigit))) throw new GitException("Invalid commit parent header.");
-        var session = new GitToolSession(repository, sha, parents.FirstOrDefault(), parameters);
+        var session = new GitToolSession(repository, sha, parents.FirstOrDefault(), parameters) { _pathRules = rules };
         if (snapshotMb > 0) session._diskLimit = snapshotMb * 1024L * 1024;
         return session;
     }
@@ -138,7 +139,7 @@ public sealed partial class GitToolSession : IDisposable
 
     public async Task<bool> IsEmptyAsync(CancellationToken token)
     {
-        var result = await GitService.ReadPageAsync(_repository, 0, 1, token, null, _parameters.GitChangedFilesTimeoutSeconds, DiffArguments(true));
+        var result = await ReadFilteredPageAsync(0, 1, token, null, _parameters.GitChangedFilesTimeoutSeconds, DiffArguments(true));
         if (result.ExitCode != 0) throw new GitException("Cannot inspect changed files locally.");
         return result.Output.Length == 0 && !result.HasMore;
     }
@@ -247,6 +248,8 @@ public sealed partial class GitToolSession : IDisposable
             throw new ArgumentException("Use an exact relative Git path without traversal or revision syntax.");
         if (name == "git_metadata" && offset != 0)
             throw new ArgumentException("Metadata does not support paging.");
+        if (name == "git_file" && !IncludesFile(path!))
+            return JsonSerializer.Serialize(new { status = "excluded", path, message = "Excluded by project review rules. Do not review or report findings for this file." });
         if (name == "git_diff") await LoadSubmodulesAsync(token, trace);
         var query = args.TryGetProperty("query", out var q) ? q.GetString() : null;
         if (name == "git_search" && (string.IsNullOrEmpty(query) || query.Length > 1024 || query.Any(char.IsControl)))
@@ -334,7 +337,7 @@ public sealed partial class GitToolSession : IDisposable
                 {
                     var budget = _budgetRoot ?? this;
                     var available = budget._diskLimit - budget.SnapshotBytes;
-                    var captured = await GitService.CaptureSnapshotAsync(_repository, snapshot,
+                    var captured = await CaptureFilteredSnapshotAsync(snapshot,
                         (int)(available / 2), query, token, trace, timeoutSeconds, command);
                     if (captured.HasMore)
                     {
@@ -440,6 +443,7 @@ public sealed partial class GitToolSession : IDisposable
             var fields = records[i].Split(' ');
             if (fields.Length != 5) throw new GitException("Invalid raw Git diff record.");
             if (fields[0] != ":160000" && fields[1] != "160000") continue;
+            if (_pathRules.HasRules && !(await IncludedChangesAsync(token)).Contains(records[i + 1], StringComparer.Ordinal)) continue;
             ValidateModulePath(records[i + 1]);
             links.Add(records[i + 1], (fields[0] == ":160000" ? fields[2] : null, fields[1] == "160000" ? fields[3] : null));
         }
@@ -477,7 +481,7 @@ public sealed partial class GitToolSession : IDisposable
             child = new GitToolSession(directory, link.New ?? link.Old!, link.Old, _parameters) {
                 _rangeDiff = true, _deleted = link.New is null, _depth = _depth + 1, _budgetRoot = _budgetRoot ?? this,
                 _diskLimit = (_budgetRoot ?? this)._diskLimit,
-                _modulePath = _modulePath + prefix + "/"
+                _modulePath = _modulePath + prefix + "/", _pathRules = _pathRules
             };
             _submodules.Add(prefix, child);
         }

@@ -11,6 +11,7 @@ static class OutcomeChecks
             ("no bugs found", "clean"), ("ошибок не найдено", "clean"),
             ("review failed; skipped: timeout", "failed"), ("проверка не выполнена; пропущен: timeout", "failed"),
             ("empty diff; no model request", "empty"), ("пустой diff; запрос к модели не выполнялся", "empty"),
+            ("all files excluded; no model request", "excluded"), ("все файлы исключены; запрос к модели не выполнялся", "excluded"),
             ("unstructured model response", "unknown"), ("неструктурированный ответ модели", "unknown"),
             ("potential bugs: not a number", "unknown"), ("unrecognized", "unknown") };
         for (var i = 0; i < samples.Length; i++)
@@ -30,7 +31,8 @@ static class OutcomeChecks
         foreach (var (result, expected) in new[] {
             (bug, "bug"), (new ReviewResult(), "clean"), (new ReviewResult { Failure = "timeout" }, "failed"),
             (new ReviewResult { UnstructuredResponse = "no bugs found" }, "unknown"),
-            (new ReviewResult { EmptyDiff = true }, "empty") })
+            (new ReviewResult { EmptyDiff = true }, "empty"), (new ReviewResult { AllFilesExcluded = true }, "excluded"),
+            (new ReviewResult(), "clean") })
         {
             Save(result);
             var page = store.Browse(reportName: "current.md", outcome: expected);

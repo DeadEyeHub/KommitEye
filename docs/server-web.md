@@ -44,6 +44,17 @@ selection. Missing repository/branch selections produce validation errors before
 a job is created. Clicking a report opens its formatted HTML in a new tab;
 separate Markdown and HTML download links remain available.
 
+**Review all branches / Запустить все ветки** in the selected project's panel
+queues the latest commit of every known local and remote-tracking branch.
+It captures the branch tips when the batch starts, excludes symbolic aliases,
+and reviews identical SHAs once. Reviews run sequentially as manual reviews;
+existing reports use the normal re-review/archive behavior. This action does not
+fetch, switch the working tree, or advance monitoring cursors. **Stop** cancels
+the batch; the journal and remaining-commit count show its progress. A review
+failure stops the batch instead of reporting successful completion.
+The authenticated command is `POST /api/v1/projects/{id}/reviews/all-branches`
+with a UUID `requestKey`; retrying the same key returns the existing job.
+
 ## Run and build
 
 Requirements: Windows, Git, .NET 10 SDK; Node 24 and pnpm 11.25.0 to build Web.

@@ -11,6 +11,8 @@ public sealed record CommitInfo(
 
 public sealed record CommitSize(int Files, long AddedLines, long DeletedLines, int BinaryFiles);
 
+public sealed record BranchHead(string BranchRef, string Sha);
+
 public sealed record CommitChoice(string Sha, string Subject, string Author = "", DateTimeOffset? Date = null, string Message = "")
 {
     public string Display => $"{Sha[..8]} — {Subject}";

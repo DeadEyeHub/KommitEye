@@ -132,6 +132,13 @@ public sealed class ReviewRunner
         ModelProfile profile,
         string revision,
         CancellationToken cancellationToken)
+        => (await ReviewManualCommitsAsync(settings, profile, revision, cancellationToken))[0];
+
+    public async Task ReviewAllBranchesAsync(AppSettings settings, ModelProfile profile, CancellationToken cancellationToken)
+        => await ReviewManualCommitsAsync(settings, profile, null, cancellationToken);
+
+    private async Task<IReadOnlyList<ReviewResult>> ReviewManualCommitsAsync(
+        AppSettings settings, ModelProfile profile, string? revision, CancellationToken cancellationToken)
     {
         lock (_lifecycleLock)
         {
@@ -153,22 +160,40 @@ public sealed class ReviewRunner
             await _git.ValidateRepositoryAsync(repositoryPath, cancellationToken);
             var identity = await _git.GetRepositoryIdentityAsync(repositoryPath, cancellationToken);
             repositoryPath = identity.WorkTreeRoot;
-            var branch = await _git.ResolveBranchAsync(repositoryPath, settings.BranchRef, cancellationToken);
-            var sha = await _git.ResolveCommitAsync(repositoryPath, revision, cancellationToken);
-            SetRemaining(1);
-            using var checkpoint = CreateCheckpoint(identity.CommonGitDirectory, branch, sha);
-            var result = await AnalyzeAndReportAsync(
-                repositoryPath, identity.CommonGitDirectory, branch, sha, profile.Clone(), true, checkpoint, cancellationToken);
-            Complete(repositoryPath, branch, sha, profile, result, true, cancellationToken);
-            if (result.Failure is null && result.UnstructuredResponse is null)
-                await _stateStore.ResetBudgetSkipsAsync(identity.CommonGitDirectory, branch, cancellationToken);
-            checkpoint.Complete();
+            IReadOnlyList<BranchHead> targets = revision is null
+                ? await _git.GetUniqueBranchHeadsAsync(repositoryPath, cancellationToken)
+                : [new(await _git.ResolveBranchAsync(repositoryPath, settings.BranchRef, cancellationToken),
+                    await _git.ResolveCommitAsync(repositoryPath, revision, cancellationToken))];
+            if (targets.Count == 0) throw new InvalidOperationException("No branch heads found to review.");
+            SetRemaining(targets.Count);
+            if (revision is null)
+                Publish(Log, $"All-branches review started: {targets.Count} unique branch heads queued.");
+            var results = new List<ReviewResult>();
+            foreach (var target in targets)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _schedule.Check(_localNow());
+                var (branch, sha) = target;
+                if (revision is null)
+                    Publish(Log, $"Reviewing branch {branch} | commit={sha} | remaining={_remaining}");
+                using var checkpoint = CreateCheckpoint(identity.CommonGitDirectory, branch, sha);
+                var result = await AnalyzeAndReportAsync(
+                    repositoryPath, identity.CommonGitDirectory, branch, sha, profile.Clone(), true, checkpoint, cancellationToken);
+                Complete(repositoryPath, branch, sha, profile, result, true, cancellationToken);
+                if (result.Failure is null && result.UnstructuredResponse is null)
+                    await _stateStore.ResetBudgetSkipsAsync(identity.CommonGitDirectory, branch, cancellationToken);
+                checkpoint.Complete();
+                results.Add(result);
+                Log?.Invoke(Localization.Format(
+                    "Selected commit {0} reviewed, findings: {1}.",
+                    "Выбранный коммит {0} проверен, замечаний: {1}.",
+                    Short(sha), result.Findings.Count));
+                if (revision is null && (result.Failure is not null || result.UnstructuredResponse is not null))
+                    throw new InvalidOperationException($"All-branches review stopped at {branch} ({sha}): {result.Failure ?? "Invalid model response."}");
+            }
             StatusChanged?.Invoke(Localization.Text("Manual review completed", "Ручная проверка завершена"));
-            Log?.Invoke(Localization.Format(
-                "Selected commit {0} reviewed, findings: {1}.",
-                "Выбранный коммит {0} проверен, замечаний: {1}.",
-                Short(sha), result.Findings.Count));
-            return result;
+            if (revision is null) Publish(Log, $"All-branches review completed: {results.Count} unique branch heads reviewed.");
+            return results;
         }
         catch (ModelSchedulePauseException)
         {

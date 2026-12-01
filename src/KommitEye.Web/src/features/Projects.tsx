@@ -355,6 +355,21 @@ export function Projects({ tick }: { tick: number }) {
                   await api(`/projects/${selected}/start-commit`, { requestKey: requestId(), sha });
                   setError(t("Начальный коммит сохранён. Нажмите «Запустить».", "Starting commit saved. Click Start."));
                 }} />
+              <div className="buttons">
+                <Action
+                  disabled={data.statuses.some((s: Data) => s.projectId === selected && s.running)}
+                  onClick={async () => {
+                    await api(`/projects/${selected}/reviews/all-branches`, { requestKey: requestId() });
+                    await load();
+                  }}
+                >
+                  {t("Запустить все ветки", "Review all branches")}
+                </Action>
+              </div>
+              <p className="muted">{t(
+                "Проверить последний коммит каждой известной локальной и удалённой ветки. Одинаковые коммиты проверяются один раз. Остановить очередь можно кнопкой «Остановить».",
+                "Review the latest commit of every known local and remote branch. Identical commits are reviewed once. Use Stop to cancel the queue.",
+              )}</p>
               <div className="section-heading">
                 <h2>{t("Журнал", "Journal")}</h2>
                 <label className="check">

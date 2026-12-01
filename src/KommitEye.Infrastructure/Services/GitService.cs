@@ -119,6 +119,18 @@ public sealed partial class GitService
             .Select(parts => parts[0]).ToArray();
     }
 
+    public async Task<IReadOnlyList<BranchHead>> GetUniqueBranchHeadsAsync(string repositoryPath, CancellationToken cancellationToken)
+    {
+        // Capture refs and their SHAs together, before review starts. Do not follow moving refs later.
+        var output = await RunRequiredAsync(repositoryPath, cancellationToken,
+            "for-each-ref", "--sort=refname", "--format=%(refname)%09%(objectname)%09%(symref)", "refs/heads/", "refs/remotes/");
+        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r').Split('\t'))
+            .Where(parts => parts.Length == 3 && parts[2].Length == 0)
+            .Select(parts => new BranchHead(parts[0], parts[1]))
+            .DistinctBy(head => head.Sha, StringComparer.Ordinal).ToArray();
+    }
+
     public async Task<string> ResolveBranchAsync(string repositoryPath, string selectedRef, CancellationToken cancellationToken)
     {
         if (selectedRef.Length == 0)

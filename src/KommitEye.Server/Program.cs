@@ -179,6 +179,8 @@ api.MapGet("/projects/{id}/start-info", async (string id, ProjectCoordinator coo
     new { consecutiveSkips = await coordinator.GetStartSkipCountAsync(id, token) });
 api.MapPost("/projects/{id}/reviews", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
     Results.Accepted(value: await coordinator.StartAsync(id, request.Sha ?? throw new ArgumentException("SHA required."), request.RequestKey)));
+api.MapPost("/projects/{id}/reviews/all-branches", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
+    Results.Accepted(value: await coordinator.StartAsync(id, null, request.RequestKey, allBranches: true)));
 api.MapPost("/projects/{id}/stop", async (string id, ProjectCoordinator coordinator) => { await coordinator.StopAsync(id); return Results.Ok(); });
 api.MapGet("/projects/{id}/log", (string id, bool? details, bool? legacy, ProjectCoordinator coordinator) => Results.Text(coordinator.Log(id, details == true, legacy == true)));
 api.MapPost("/projects/{id}/log/clear", (string id, bool? details, ProjectCoordinator coordinator) => { coordinator.ClearLog(id, details == true); return Results.Ok(); });

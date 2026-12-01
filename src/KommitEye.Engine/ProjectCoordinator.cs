@@ -131,16 +131,18 @@ public sealed class ProjectCoordinator : IAsyncDisposable
     }
 
     public async Task<ReviewJob> StartAsync(string id, string? sha, string requestKey, CancellationToken token = default,
-        bool manualStart = false, bool resetSkipCounter = false)
+        bool manualStart = false, bool resetSkipCounter = false, bool allBranches = false)
     {
         if (!Guid.TryParse(requestKey, out _)) throw new ArgumentException("A UUID request key is required.");
+        if (allBranches && sha is not null) throw new ArgumentException("Select either one commit or all branches.");
+        var kind = allBranches ? "review-all-branches" : sha is null ? "monitor" : "review";
         await _commands.WaitAsync();
         try
         {
             var previous = _jobs.List().FirstOrDefault(j => j.RequestKey == requestKey);
             if (previous is not null)
             {
-                if (previous.ProjectId != id || previous.Revision != (sha ?? "")) throw new InvalidOperationException("Request key already used for a different operation.");
+                if (previous.ProjectId != id || previous.Revision != (sha ?? "") || previous.Kind != kind) throw new InvalidOperationException("Request key already used for a different operation.");
                 return previous;
             }
             var runtime = _runtimes.GetValueOrDefault(id) ?? throw new KeyNotFoundException("Project not found.");
@@ -156,7 +158,8 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             var branch = await runtime.Git.ResolveBranchAsync(project.RepositoryPath, project.BranchRef, token);
             if (_runtimes.Values.Any(r => r != runtime && r.Status.Running &&
                 (r.WorkTree.Equals(identity.WorkTreeRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
-                r.Identity.Equals(identity.CommonGitDirectory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) && r.Branch == branch)))
+                r.Identity.Equals(identity.CommonGitDirectory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
+                (r.Branch == branch || allBranches || r.Job?.Kind == "review-all-branches"))))
                 throw new InvalidOperationException("This repository/worktree is already running in another project.");
             runtime.WorkTree = identity.WorkTreeRoot; runtime.Identity = identity.CommonGitDirectory; runtime.Branch = branch;
             if (manualStart && sha is null)
@@ -170,7 +173,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
                     runtime.Journal.Append($"Manual start confirmed: consecutive skip counter reset from {skips} to 0.");
                 }
             }
-            var job = new ReviewJob(Guid.NewGuid().ToString("N"), id, requestKey, sha ?? "", sha is null ? "monitor" : "review", "running", DateTimeOffset.UtcNow);
+            var job = new ReviewJob(Guid.NewGuid().ToString("N"), id, requestKey, sha ?? "", kind, "running", DateTimeOffset.UtcNow);
             _jobs.Save(job); runtime.Job = job;
             runtime.Cancellation?.Dispose(); runtime.Cancellation = new();
             lock (_stateGate) runtime.Status = runtime.Status with { Running = true, Status = "starting", Stage = "idle", NextRun = null, Remaining = null };
@@ -180,7 +183,8 @@ public sealed class ProjectCoordinator : IAsyncDisposable
                 var status = "completed"; string? error = null;
                 try
                 {
-                    if (sha is not null) await runtime.Runner.ReviewSingleCommitAsync(project, profile, sha, runtime.Cancellation.Token);
+                    if (allBranches) await runtime.Runner.ReviewAllBranchesAsync(project, profile, runtime.Cancellation.Token);
+                    else if (sha is not null) await runtime.Runner.ReviewSingleCommitAsync(project, profile, sha, runtime.Cancellation.Token);
                     else
                     {
                         if (!runtime.Runner.Start(project, profile)) throw new InvalidOperationException("Cannot start review.");

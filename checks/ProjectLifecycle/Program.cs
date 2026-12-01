@@ -60,6 +60,53 @@ Check((await coordinator.SnapshotAsync()).Statuses.Single(s => s.ProjectId == en
 await coordinator.DisposeAsync();
 Check(jobs.List().All(j => j.Status != "running"), "shutdown stops workers and finalizes jobs");
 
+// Branch batches review pinned unique tips, not all ancestors or symbolic aliases.
+var baseHead = await Git("rev-parse", "HEAD");
+await Git("branch", "duplicate", baseHead);
+await Git("update-ref", "refs/remotes/origin/main", baseHead);
+await Git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+await Git("checkout", "-b", "topic");
+await Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "branch tip");
+var topicHead = await Git("rev-parse", "HEAD");
+await Git("checkout", "main");
+var heads = await git.GetUniqueBranchHeadsAsync(repo, default);
+Check(heads.Count == 2 && heads.Select(h => h.Sha).ToHashSet().SetEquals([baseHead, topicHead]),
+    "all-branches snapshot deduplicates local and remote refs and excludes symbolic HEAD");
+var batch = new ReviewRunner(git, new ModelClient(), configuration, state, new ReportWriter());
+var reviewedHeads = new List<CommitReviewed>();
+var remainingHeads = new List<int?>();
+batch.Reviewed += reviewedHeads.Add;
+batch.RemainingChanged += remainingHeads.Add;
+await batch.ReviewAllBranchesAsync(enabled, profile, default);
+Check(reviewedHeads.Count == 2 && reviewedHeads.All(r => r.Manual) &&
+    reviewedHeads.Select(r => r.Sha).ToHashSet().SetEquals([baseHead, topicHead]),
+    "batch reviews each unique branch tip exactly once as a manual review");
+Check(remainingHeads.SequenceEqual(new int?[] { 2, 1, 0 }), "batch remaining counter covers the whole queue");
+Check(await Git("rev-parse", "HEAD") == baseHead &&
+    await state.GetCursorAsync(identity.CommonGitDirectory, "refs/heads/main", default) == baseHead,
+    "batch leaves checkout and monitoring cursor unchanged");
+using (var cancelBatch = new CancellationTokenSource())
+{
+    var canceledRunner = new ReviewRunner(git, new ModelClient(), configuration, state, new ReportWriter());
+    var completed = 0;
+    canceledRunner.Reviewed += _ => { completed++; cancelBatch.Cancel(); };
+    try { await canceledRunner.ReviewAllBranchesAsync(enabled, profile, cancelBatch.Token); throw new Exception("Batch ignored cancellation"); }
+    catch (OperationCanceledException) when (cancelBatch.IsCancellationRequested) { }
+    Check(completed == 1, "canceling a batch prevents the next branch from starting");
+}
+await using (var batchCoordinator = new ProjectCoordinator(configuration, new ModelClient(), state, new ReportWriter(), mail, jobs))
+{
+    var key = Guid.NewGuid().ToString();
+    var job = await batchCoordinator.StartAsync(enabled.ProjectId, null, key, allBranches: true);
+    var duplicateJob = await batchCoordinator.StartAsync(enabled.ProjectId, null, key, allBranches: true);
+    Check(job.Id == duplicateJob.Id && job.Kind == "review-all-branches", "batch start is idempotent and uses a distinct job kind");
+    try { await batchCoordinator.StartAsync(enabled.ProjectId, null, key); throw new Exception("Cross-operation request key accepted"); }
+    catch (InvalidOperationException e) when (e.Message.Contains("different operation")) { }
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    while (jobs.List().Single(j => j.Id == job.Id).Status == "running") await Task.Delay(20, timeout.Token);
+    Check(jobs.List().Single(j => j.Id == job.Id).Status == "completed", "coordinator completes the batch without starting monitoring");
+}
+
 var runner = new ReviewRunner(new GitService(), new ModelClient(), configuration, state, new ReportWriter());
 var notices = new List<(string Kind, string Detail)>();
 runner.OperationalEvent += notice => { lock (notices) notices.Add(notice); };

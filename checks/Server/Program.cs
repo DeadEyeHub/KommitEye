@@ -125,6 +125,8 @@ try
     Check((await http.GetAsync("mail/log")).StatusCode == HttpStatusCode.Unauthorized,"mail log requires authentication");
     Check((await http.GetAsync("diagnostics")).StatusCode == HttpStatusCode.Unauthorized &&
         (await http.GetAsync("diagnostics/1")).StatusCode == HttpStatusCode.Unauthorized, "failure diagnostics require administrator access");
+    Check((await http.GetAsync("diagnostics/log")).StatusCode == HttpStatusCode.Unauthorized &&
+        (await http.GetAsync("projects/unknown/commits/abcd/diff")).StatusCode == HttpStatusCode.Unauthorized, "full logs and commit diff downloads require administrator access");
     Check((await http.PostAsJsonAsync("login",new {password="1"})).StatusCode == HttpStatusCode.Forbidden,"cross-site form commands blocked");
     http.DefaultRequestHeaders.Add("X-KommitEye-Client","web");
     Check((await http.PostAsJsonAsync("repositories/browse",new {path=repo})).StatusCode == HttpStatusCode.Unauthorized,"server file browsing requires authentication");
@@ -278,6 +280,17 @@ try
     var hostileHtml=KommitEye.Server.HtmlReport.Render("<script>title</script>","## `<img src=x onerror=alert(1)>`\n<script>alert(1)</script>\n```text\n</code><script>alert(1)</script>\n```");
     Check(!hostileHtml.Contains("<script>") && !hostileHtml.Contains("<img") && hostileHtml.Contains("&lt;script&gt;"),"HTML rendering escapes executable Git and model content");
     Check((await Get($"projects/{project.ProjectId}/commits?offset=0"))["commits"]!.AsArray().Count==1,"commit paging uses server repository");
+    using (var fullLog = await http.GetAsync("diagnostics/log"))
+    {
+        var text = await fullLog.Content.ReadAsStringAsync();
+        Check(fullLog.IsSuccessStatusCode && fullLog.Content.Headers.ContentDisposition?.DispositionType == "attachment" &&
+            text.Contains("===== run=") && text.Contains("Review started | run=") && !text.Contains("Ревью начато"), "diagnostics downloads all retained run logs with English service labels");
+    }
+    using (var diff = await http.GetAsync($"projects/{project.ProjectId}/commits/{sha[..8]}/diff"))
+        Check(diff.IsSuccessStatusCode && diff.Content.Headers.ContentDisposition?.FileNameStar == $"commit-{sha}.diff" &&
+            (await diff.Content.ReadAsByteArrayAsync()).Length == 0, "diff download resolves short SHA and returns an attachment for an empty commit");
+    Check((await http.GetAsync($"projects/{project.ProjectId}/commits/not-a-sha/diff")).StatusCode == HttpStatusCode.BadRequest &&
+        (await http.GetAsync($"projects/unknown/commits/{sha}/diff")).StatusCode == HttpStatusCode.NotFound, "diff download validates SHA and project");
     await Post($"projects/{project.ProjectId}/start-commit",new {requestKey=Guid.NewGuid().ToString(),sha});
     var smtp=await Get("mail/smtp");smtp["settings"]!["host"]="smtp.example.invalid";smtp["settings"]!["from"]="sender@example.invalid";smtp["settings"]!["recipients"]="recipient@example.invalid";
     await Post("mail/smtp",new {revision=(string)smtp["revision"]!,settings=smtp["settings"],password="fixture-mail-secret",clearPassword=false,activate=true});

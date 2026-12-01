@@ -1,4 +1,41 @@
-# Review history and model performance (4.2.1)
+# Review history and model performance (4.2.2)
+
+## Downloads and journal behavior (4.2.2)
+
+Web **Diagnostics → Download entire log** exports one UTF-8 `.log` file containing
+all retained runs: the last 100 finished runs per project, plus active runs. It
+includes project, branch, SHA, model, run/call IDs and every retained event, without
+the screen's 500-record/128,000-character tail limits. **Project logs → Download
+entire project log** limits this export to the chosen project. Manually cleared
+or expired detail records are not restored. The export is a database snapshot;
+events added after the download starts belong to the next download.
+
+The inline project journal and diagnostic event viewer open at the bottom.
+Scrolling upward preserves the reader's position during updates. English run
+and tool labels no longer include Russian duplicates. Older bilingual labels
+are normalized when displayed or exported; stored source data, model responses,
+Git content and error details are preserved.
+
+Select a commit in the project picker or enter its SHA, then use **Download diff**
+beside **Review commit**. The `.diff` contains all changes against the first parent
+(the empty tree for root commits), including binary patches and files excluded
+from model review. Merge commits use their first parent; empty commits produce
+empty files. Export does not change the checkout or start a review. Output is
+streamed through a temporary file, removed after download; no model-size cap is
+applied. Generation has a two-minute timeout and is canceled on disconnect.
+
+Administrator-authenticated download endpoints:
+
+- `GET /api/v1/diagnostics/log` — all retained logs; optional `project=<id>`.
+- `GET /api/v1/projects/<id>/commits/<sha>/diff` — full diff; accepts a full or
+  unambiguous short hexadecimal SHA (4–40 characters).
+
+Browser regression fixture: run the Web Vite development server and open
+`/checks/logs.html`. It exercises the real log component's initial positioning,
+following updates, manual scroll preservation, reopening and asynchronous load,
+and displays the commit picker and diagnostic download controls with fixture data.
+It is not included in the production bundle. Export and API coverage lives in
+`checks/Reports`, `checks/CommitPaging` and `checks/Server`.
 
 ## Commit search and report details (4.2.1)
 

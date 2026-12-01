@@ -3,6 +3,7 @@ import { api } from "../api";
 import { RepositoryConnection } from "./RepositoryConnection";
 import { BranchSelect } from "./BranchSelect";
 import { CommitPicker } from "./CommitPicker";
+import { LogView } from "./LogView";
 import { ProjectLog } from "./ProjectLog";
 import {
   t,
@@ -365,9 +366,7 @@ export function Projects({ tick }: { tick: number }) {
                   {t("Подробный лог модели", "Detailed model log")}
                 </label>
               </div>
-              <pre className="log">
-                {log || t("Событий пока нет.", "No events yet.")}
-              </pre>
+              <LogView key={`${selected}:${selection}:${details}`} text={log || t("Событий пока нет.", "No events yet.")} />
             </section>
           )}
         </>

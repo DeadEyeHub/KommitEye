@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Heading, language, Modal, t } from "../ui";
+import { LogView } from "./LogView";
 
 type Failure = {
   id: number; savedAt: string; projectName: string; branch: string; commitSha: string; error: string;
@@ -43,8 +44,8 @@ function FailureDetails({ id, close }: { id: string; close: () => void }) {
           <dt>{t("Модель", "Model")}</dt><dd>{detail.model || "—"}</dd>
         </dl>
         <h3>{t("Последние события", "Last events")}</h3>
-        {detail.logs.length ? <pre className="log" tabIndex={0}>{detail.logs.map(line =>
-          `${date(line.time)} | ${line.source} | ${line.text}`).join("\n")}</pre> : <p>{t("Нет сохранённых событий.", "No events saved.")}</p>}
+        {detail.logs.length ? <LogView text={detail.logs.map(line =>
+          `${date(line.time)} | ${line.source} | ${line.text}`).join("\n")} /> : <p>{t("Нет сохранённых событий.", "No events saved.")}</p>}
       </>}
     </div>
   </Modal>;
@@ -71,6 +72,8 @@ export function Diagnostics() {
   }, [before, refresh]);
   return <>
     <Heading title={t("Диагностика", "Diagnostics")} description={t("Сохранённые ошибки проверок и события перед остановкой.", "Saved review failures and the events leading up to them.")} />
+    <a className="download-button" href="/api/v1/diagnostics/log" download>{t("Скачать весь лог", "Download entire log")}</a>
+    <p className="muted">{t("Полные логи последних 100 завершённых запусков каждого проекта плюс активные запуски.", "Full logs for the last 100 finished runs per project, plus active runs.")}</p>
     <form className="buttons" onSubmit={e => { e.preventDefault(); setSelected(number); }}>
       <label className="field">{t("Номер из журнала", "Journal record number")}
         <input inputMode="numeric" pattern="[1-9][0-9]*" required value={number} onChange={e => setNumber(e.target.value)} />

@@ -27,7 +27,7 @@ public sealed class ReviewTrace : IDisposable
         ModelKey = store.RegisterModel(profile);
         RunId = store.StartRun(project, repository, branch, sha, ModelKey);
         _previous = Active.Value; Active.Value = this;
-        Journal($"Review started / Ревью начато | run={RunId} | commit={sha} | model={profile.Model}");
+        Journal($"Review started | run={RunId} | commit={sha} | model={profile.Model}");
     }
 
     public static string Redact(string text)
@@ -74,7 +74,7 @@ public sealed class ReviewTrace : IDisposable
                 ? "timeout" : error is OperationCanceledException ? "canceled" : "failed";
             current._store.FinishTool(id, status, clock.Elapsed.TotalMilliseconds, null, error.Message);
             current.Log("tool", $"{name} {status}: {error}", id);
-            current.Journal($"Tool error / Ошибка инструмента {name} | call_id={id} | {status}: {error.Message}");
+            current.Journal($"Tool error {name} | call_id={id} | {status}: {error.Message}");
             throw;
         }
     }

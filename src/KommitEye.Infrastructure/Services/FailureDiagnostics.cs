@@ -71,7 +71,8 @@ public sealed class FailureDiagnostics(string directory)
         command.Parameters.AddWithValue("$id", id);
         using var row = command.ExecuteReader();
         return row.Read() ? new(Summary(row), row.GetString(6), row.GetString(7), row.GetString(8), row.GetBoolean(9),
-            JsonSerializer.Deserialize<FailureLogEntry[]>(row.GetString(10)) ?? []) : null;
+            (JsonSerializer.Deserialize<FailureLogEntry[]>(row.GetString(10)) ?? [])
+                .Select(line => line.Source == "journal" ? line with { Text = JournalText.ForDisplay(line.Text) } : line).ToArray()) : null;
     }
 
     public void Clear() { lock (_gate) _lines.Clear(); }

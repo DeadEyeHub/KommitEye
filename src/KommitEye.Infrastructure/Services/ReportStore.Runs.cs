@@ -292,7 +292,8 @@ public sealed partial class ReportStore
             """, ("$run", runId), ("$after", after), ("$call", callId), ("$limit", Math.Clamp(limit, 1, 2000)));
         using var rows = command.ExecuteReader();
         var entries = new List<RunLogEntry>();
-        while (rows.Read()) entries.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.IsDBNull(3) ? null : rows.GetString(3), rows.GetString(4)));
+        while (rows.Read()) entries.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.IsDBNull(3) ? null : rows.GetString(3),
+            rows.GetString(2) == "journal" ? JournalText.ForDisplay(rows.GetString(4)) : rows.GetString(4)));
         return entries;
     }
 
@@ -313,7 +314,7 @@ public sealed partial class ReportStore
     {
         using var db = Open();
         using var command = Command(db, null, """
-            SELECT l.time,l.run_id,l.call_id,l.message FROM run_logs l JOIN review_runs r ON r.id=l.run_id
+            SELECT l.time,l.run_id,l.call_id,l.message,l.kind FROM run_logs l JOIN review_runs r ON r.id=l.run_id
             WHERE ($project IS NULL OR r.project_id=$project) AND ($run IS NULL OR r.id=$run)
             ORDER BY l.id DESC LIMIT 500
             """, ("$project", project), ("$run", runId));
@@ -321,7 +322,8 @@ public sealed partial class ReportStore
         var lines = new List<string>(); var length = 0;
         while (rows.Read() && length < 128000)
         {
-            var line = $"{rows.GetString(0)} | run={rows.GetInt64(1)}{(rows.IsDBNull(2) ? "" : " call_id=" + rows.GetString(2))} | {rows.GetString(3)}\n";
+            var message = rows.GetString(4) == "journal" ? JournalText.ForDisplay(rows.GetString(3)) : rows.GetString(3);
+            var line = $"{rows.GetString(0)} | run={rows.GetInt64(1)}{(rows.IsDBNull(2) ? "" : " call_id=" + rows.GetString(2))} | {message}\n";
             if (line.Length > 128000 - length) line = line[^(128000 - length)..];
             lines.Add(line); length += line.Length;
         }

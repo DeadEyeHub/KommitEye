@@ -43,6 +43,8 @@ export function CommitPicker({ project, onReview, onStart }: {
         placeholder={t("Часть SHA или названия коммита", "Part of SHA or commit title")}
         value={query} onChange={e => { setQuery(e.target.value); setSelected(""); }} />
       <Action disabled={!sha} onClick={() => onReview(sha)}>{t("Проверить коммит", "Review commit")}</Action>
+      {sha ? <a className="download-button" href={`/api/v1/projects/${encodeURIComponent(project)}/commits/${encodeURIComponent(sha)}/diff`} download>{t("Скачать diff", "Download diff")}</a>
+        : <button disabled title={t("Выберите коммит или введите SHA", "Select a commit or enter a SHA")}>{t("Скачать diff", "Download diff")}</button>}
       <button disabled={loading || !session?.history.hasMore} onClick={() => void load(error && query.trim() ? Math.max(500, commits.length + 100) : commits.length + 100)}>
         {loading ? t("Загрузка…", "Loading…") : error ? t("Повторить загрузку", "Retry loading") : session?.history.hasMore ? t("Загрузить ещё 100", "Load 100 more") : t("Конец истории", "End of history")}
       </button>

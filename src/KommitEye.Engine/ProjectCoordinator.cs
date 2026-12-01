@@ -289,7 +289,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         lock (_stateGate)
         {
             var runtime = _runtimes.GetValueOrDefault(id) ?? throw new KeyNotFoundException();
-            if (!details) return runtime.Journal.Snapshot(true) ?? "";
+            if (!details) return JournalText.ForDisplay(runtime.Journal.Snapshot(true) ?? "");
             if (legacy) return runtime.Details.Snapshot(true) ?? "";
             var tail = _reports.Store.DetailTail(id);
             return tail.Length > 0 ? tail : runtime.Details.Snapshot(true) ?? "";

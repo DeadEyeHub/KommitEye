@@ -186,6 +186,9 @@ api.MapGet("/jobs", (JobStore jobs) => jobs.List().Take(200));
 api.MapGet("/jobs/{id}", (string id, JobStore jobs) => jobs.List().FirstOrDefault(j => j.Id == id) is { } job ? Results.Ok(job) : Results.NotFound());
 api.MapGet("/reports", (ReportWriter reports) => reports.List());
 api.MapGet("/review-runs", (string? project, long? before, ReportStore store) => store.Runs(project, before));
+api.MapGet("/diagnostics/log", (string? project, ReportStore store, HttpContext context) =>
+    Results.Stream(stream => store.WriteRetainedLogAsync(stream, project, context.RequestAborted),
+        "text/plain; charset=utf-8", fileDownloadName: "kommiteye-full.log"));
 api.MapGet("/review-runs/{id:long}/logs", (long id, long? after, string? call, ReportStore store) => store.RunLogs(id, after ?? 0, call));
 api.MapGet("/review-runs/{id:long}/log", (long id, string? call, bool? download, bool? tail, ReportStore store) =>
     download == true ? Results.File(System.Text.Encoding.UTF8.GetBytes(store.RunLogText(id, call)), "text/plain; charset=utf-8", $"run-{id}.log")
@@ -234,6 +237,23 @@ api.MapGet("/projects/{id}/branches", async (string id, ProjectCoordinator coord
 {
     var project = (await coordinator.SnapshotAsync()).Projects.Single(p => p.ProjectId == id);
     return await new GitService().GetBranchesAsync(project.RepositoryPath, default);
+});
+api.MapGet("/projects/{id}/commits/{sha}/diff", async (string id, string sha, ProjectCoordinator coordinator, HttpContext context) =>
+{
+    if (sha.Length is < 4 or > 40 || !sha.All(Uri.IsHexDigit)) throw new ArgumentException("Enter a commit SHA (4–40 hexadecimal characters).");
+    var project = (await coordinator.SnapshotAsync()).Projects.SingleOrDefault(p => p.ProjectId == id)
+        ?? throw new KeyNotFoundException("Project not found.");
+    var git = new GitService();
+    sha = await git.ResolveCommitAsync(project.RepositoryPath, sha, context.RequestAborted);
+    var file = new FileStream(Path.Combine(Path.GetTempPath(), "kommiteye-" + Guid.NewGuid().ToString("N") + ".diff"),
+        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+    try
+    {
+        await git.WriteCommitDiffAsync(project.RepositoryPath, sha, file, context.RequestAborted);
+        file.Position = 0;
+        return Results.File(file, "application/octet-stream", $"commit-{sha}.diff");
+    }
+    catch { await file.DisposeAsync(); throw; }
 });
 SettingsApi.Map(api);
 RepositoryApi.Map(api);

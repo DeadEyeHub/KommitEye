@@ -125,6 +125,7 @@ export function ProjectLog({
           )}
         </p>
         <div className="buttons">
+          <a className="download-button" href={`/api/v1/diagnostics/log?project=${encodeURIComponent(id)}`} download>{t("Скачать весь лог проекта", "Download entire project log")}</a>
           <button
             onClick={() => {
               const url = URL.createObjectURL(

@@ -55,6 +55,7 @@ static class RunHistoryChecks
         Check(store.Browse().Items.Single().RunId == first && store.ReadReview(23) == "original review", "repeat review archives its predecessor without breaking its URL");
         Check(store.Browse(includeArchived: true).Items.Single(r => r.Id == 23).Archived && store.AuthorDetail(23, null)!.Findings[0].Comment == "keep this response", "archived findings retain author responses");
         Check(journal.Any(s => s.Contains($"call_id={first}_001")), "tool errors include the same local call ID in the journal");
+        Check(journal.All(s => !s.Contains("Ревью начато") && !s.Contains("Ошибка инструмента")), "new trace messages use English without Russian duplicates");
         Check(store.ToolCall($"{first}_002") is { Status: "completed", ProviderCallId: "provider-2" } retry && retry.RetryOf == $"{first}_001", "retry gets a new ID and a reference to the failed call");
         Check(!store.RunLogText(first).Contains("fixture-secret") && !store.RunLogText(first).Contains("password=hidden"), "persisted logs redact credentials");
         var a = store.Performance("project").Single();
@@ -77,6 +78,33 @@ static class RunHistoryChecks
         Check(store.ToolCall($"{first}_001") is null && store.RunLogText(first) == "", "retention deletes old detailed calls and logs");
         Check(store.Runs("project", limit: 1000).Count(r => r.DetailsRetained && r.Status != "running") == 100 && store.RunLogText(active).Contains("active log"), "retention keeps 100 terminal runs plus active runs per project");
         Check(store.Performance("project").Single(m => m.Configuration == keyA).TotalTokens == 30 && store.ReadReview(23) == "original review", "retention preserves statistics, reports and run metadata");
+        for (var i = 0; i < 620; i++) store.AppendRunLog(active, "model", $"full-event-{i:D3}: " + new string('x', 1000));
+        store.AppendRunLog(active, "journal", $"Review started / Ревью начато | run={active}");
+        store.AppendRunLog(active, "journal", $"Tool error / Ошибка инструмента git_diff | call_id={active}_001 | failed: пример ошибки");
+        store.AppendRunLog(active, "model", "Исходный ответ модели сохраняется");
+        var other = store.StartRun("other-project", root, "main", "other", keyA);
+        store.AppendRunLog(other, "model", "other-project-event");
+        async Task<string> Export(string? project)
+        {
+            using var output = new MemoryStream(); await store.WriteRetainedLogAsync(output, project);
+            return System.Text.Encoding.UTF8.GetString(output.ToArray());
+        }
+        var full = await Export("project");
+        Check(full.Length > 620000 && full.Contains("full-event-000") && full.Contains("full-event-619") &&
+            System.Text.RegularExpressions.Regex.Matches(full, "===== run=").Count == 101 && !full.Contains($"===== run={first} ====="),
+            "full log exports 100 retained finished runs plus active runs without tail limits");
+        Check(!full.Contains("Ревью начато") && !full.Contains("Ошибка инструмента") && full.Contains("пример ошибки") && full.Contains("Исходный ответ модели"),
+            "export cleans old bilingual service labels and preserves original diagnostic content");
+        Check(!full.Contains("other-project-event") && (await Export(null)).Contains("other-project-event"), "full export supports all projects or one project");
+        Check((await Export("missing")).Contains("No retained runs."), "empty full log download is explicit");
+        using (var canceled = new CancellationTokenSource())
+        {
+            canceled.Cancel(); using var output = new MemoryStream();
+            try { await store.WriteRetainedLogAsync(output, token: canceled.Token); throw new Exception("Export ignored cancellation"); }
+            catch (OperationCanceledException) { }
+        }
+        Check(JournalText.ForDisplay("2026-12-01 01:02:03 | Review started / Ревью начато | run=42") ==
+            "2026-12-01 01:02:03 | Review started | run=42", "existing journal tail removes legacy Russian duplicate");
         store.ClearRunDetails("project");
         Check(store.RunLogText(active).Contains("active log") && store.Performance("project").Count == 2, "manual cleanup preserves active runs and model statistics");
         var recent = store.StartRun("project", root, "main", "recent", keyA);

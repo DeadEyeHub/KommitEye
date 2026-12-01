@@ -6,7 +6,7 @@ using KommitEye.Models;
 
 namespace KommitEye.Services;
 
-public sealed class GitService
+public sealed partial class GitService
 {
     public event Action<string>? Diagnostic;
     public event Action<string>? TransferProgress;

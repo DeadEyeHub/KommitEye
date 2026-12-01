@@ -83,7 +83,7 @@ textarea:focus-visible {
 ::selection {
   background: #beded7;
 }
-button {
+button, .download-button {
   cursor: pointer;
   border: 1px solid #c4cdca;
   border-radius: 6px;
@@ -92,9 +92,10 @@ button {
   padding: 8px 14px;
   transition: background 0.15s;
 }
-button:hover {
+button:hover, .download-button:hover {
   background: #e9efeb;
 }
+.download-button { display: inline-flex; text-decoration: none; }
 button:disabled {
   opacity: 0.5;
   cursor: wait;

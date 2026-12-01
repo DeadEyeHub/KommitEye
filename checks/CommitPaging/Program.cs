@@ -55,6 +55,34 @@ await Git($"commit refs/heads/stats\ncommitter Fixture <fixture@example.invalid>
 var merge = await git.GetBranchHeadAsync(repo, "refs/heads/stats", default);
 Check((await git.GetCommitInfoAsync(repo, merge, default)).Size == new CommitSize(1, 1, 0, 0), "merge size compared with first parent");
 Console.WriteLine("PASS: complete commit metadata and size for root, regular, empty, binary and merge commits.");
+async Task<string> ExportDiff(string sha)
+{
+    using var output = new MemoryStream(); await git.WriteCommitDiffAsync(repo, sha, output, default);
+    return Encoding.UTF8.GetString(output.ToArray());
+}
+Check((await ExportDiff(rootInfo.Sha)).Contains("+Value 1"), "root diff exports additions against empty tree");
+Check((await ExportDiff(head)).Contains("-Value 204") && (await ExportDiff(head)).Contains("+Value 205"), "regular diff exports selected commit only");
+Check(await ExportDiff(empty) == "", "empty commit exports an empty patch");
+var binaryDiff = await ExportDiff(binary);
+Check(binaryDiff.Contains("GIT binary patch") && binaryDiff.Contains("deleted file mode"), "diff includes binary payload and deleted files");
+var patchFile = Path.Combine(repo, "fixture.diff");
+await File.WriteAllTextAsync(patchFile, binaryDiff, new UTF8Encoding(false));
+await Git(null, "read-tree", empty);
+await Git(null, "apply", "--cached", "--binary", patchFile);
+await Git(null, "diff", "--cached", "--exit-code", binary, "--");
+var mergeDiff = await ExportDiff(merge);
+Check(mergeDiff.Contains("merged.txt") && !mergeDiff.Contains("image.bin"), "merge diff compares first parent");
+var largeText = string.Concat(Enumerable.Range(0, 10000).Select(i => $"line-{i:D5} " + new string('x', 100) + "\n"));
+await Git($"commit refs/heads/stats\ncommitter Fixture <fixture@example.invalid> 1000000000 +0000\ndata 5\nlarge\nfrom {merge}\nM 100644 inline large.txt\ndata {largeText.Length}\n{largeText}\n", "fast-import", "--quiet");
+var largeSha = await git.GetBranchHeadAsync(repo, "refs/heads/stats", default);
+var largeDiff = await ExportDiff(largeSha);
+Check(largeDiff.Length > 1_000_000 && largeDiff.Contains("+line-00000") && largeDiff.Contains("+line-09999"), "diff export is not limited by visible log or model context size");
+using (var output = new MemoryStream())
+{
+    try { await git.WriteCommitDiffAsync(repo, largeSha, output, cancellation.Token); throw new Exception("Diff cancellation ignored"); }
+    catch (OperationCanceledException) { }
+}
+Console.WriteLine("PASS: full diff export for root, empty, text, binary and merge commits; binary patch applies cleanly; large output and cancellation.");
 await SubmoduleFetchChecks.RunAsync();
 
 async Task Git(string? inputText, params string[] args)

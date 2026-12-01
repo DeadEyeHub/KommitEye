@@ -95,7 +95,7 @@ public sealed partial class ModelClient
                 await EnsureSuccessAsync(response, profile, token);
                 if (response.Headers.TryGetValues("x-request-id", out var ids))
                     log?.Invoke("API request ID: " + ReviewApiException.Sanitize(string.Join(", ", ids), ResolveApiKey(profile), 256));
-                return await ModelResponseReader.ReadAsync(response.Content, log, token, usage, profile.Parameters);
+                return await ModelResponseReader.ReadAsync(response.Content, log, token, usage, profile.Parameters, model: profile.Model);
             }
             catch (ReviewApiException error) { failure = error; }
             catch (HttpRequestException error)

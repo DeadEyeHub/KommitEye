@@ -16,6 +16,16 @@ and tool labels no longer include Russian duplicates. Older bilingual labels
 are normalized when displayed or exported; stored source data, model responses,
 Git content and error details are preserved.
 
+Model responses are assembled into one `MODEL response` block per request,
+with a local response ID, provider request ID, model, start time and completion
+status. Reasoning, content and assembled tool calls appear in separate sections
+inside that block. The ordinary log no longer repeats raw HTTP/SSE chunks next
+to the decoded text, or adds a timestamp between fragments of a word.
+The block is written when the request finishes or fails; cancellation, transport
+errors and invalid responses retain the received text with `status=incomplete`.
+Unparsed data is included only when needed to diagnose an invalid/partial response.
+This changes new log records; existing stored response fragments are not rewritten.
+
 Select a commit in the project picker or enter its SHA, then use **Download diff**
 beside **Review commit**. The `.diff` contains all changes against the first parent
 (the empty tree for root commits), including binary patches and files excluded

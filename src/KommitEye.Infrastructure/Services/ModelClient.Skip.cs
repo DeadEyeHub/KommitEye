@@ -49,7 +49,7 @@ public sealed partial class ModelClient
         log?.Invoke("Budget skip decision: single request started.");
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
         await EnsureSuccessAsync(response, profile, linked.Token);
-        using var document = await ModelResponseReader.ReadAsync(response.Content, log, linked.Token, usage, decisionProfile.Parameters);
+        using var document = await ModelResponseReader.ReadAsync(response.Content, log, linked.Token, usage, decisionProfile.Parameters, model: decisionProfile.Model);
         var choice = document.RootElement.GetProperty("choices")[0];
         var message = choice.GetProperty("message");
         if (choice.GetProperty("finish_reason").GetString() != "stop" ||

@@ -59,12 +59,22 @@ public sealed class PersistentLog
         lock (_gate)
         {
             var stamp = DateTimeOffset.Now.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+            var responseBlock = message.StartsWith("MODEL response | ", StringComparison.Ordinal);
+            var first = true;
             foreach (var source in message.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
                 // Bound even a single huge entry, without dropping its persisted content.
-                for (var offset = 0; offset < Math.Max(1, source.Length); offset += 2048)
+                for (var offset = 0; offset < Math.Max(1, source.Length);)
                 {
-                    var line = stamp + (offset == 0 ? " | " : " | [continued] ") + source.Substring(offset, Math.Min(2048, source.Length - offset)) + "\n";
+                    var length = Math.Min(2048, source.Length - offset);
+                    // Each file write encodes independently: keep UTF-16 surrogate pairs together.
+                    if (length > 0 && offset + length < source.Length && char.IsHighSurrogate(source[offset + length - 1]) &&
+                        char.IsLowSurrogate(source[offset + length])) length--;
+                    var prefix = responseBlock ? first ? stamp + " | " : "" : stamp + (offset == 0 ? " | " : " | [continued] ");
+                    var line = prefix + source.Substring(offset, length) +
+                        (responseBlock && offset + length < source.Length ? "" : "\n");
+                    offset += Math.Max(1, length);
+                    first = false;
                     AddTail(line);
                     try
                     {

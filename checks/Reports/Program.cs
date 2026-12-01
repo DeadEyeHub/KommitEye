@@ -124,6 +124,7 @@ try
     OutcomeChecks.Run(Path.Combine(directory, "outcome-checks"));
     await RunHistoryChecks.Run(Path.Combine(directory, "run-history"));
     CommitDetailsChecks.Run(Path.Combine(directory, "commit-details"));
+    await ModelResponseLogChecks.Run(Path.Combine(directory, "response-logs"));
 }
 finally
 {

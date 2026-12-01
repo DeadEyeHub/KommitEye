@@ -37,7 +37,7 @@ public static class ModelResponseReader
         }
     }
 
-    public static async Task<JsonDocument> ReadAsync(HttpContent content, Action<string>? log, CancellationToken token, Action<TokenUsage?>? usage = null, ModelParameters? parameters = null, Action? responseActivity = null)
+    public static async Task<JsonDocument> ReadAsync(HttpContent content, Action<string>? log, CancellationToken token, Action<TokenUsage?>? usage = null, ModelParameters? parameters = null, Action? responseActivity = null, string? model = null)
     {
         parameters = parameters?.Clone() ?? new();
         parameters.Validate();
@@ -54,6 +54,11 @@ public static class ModelResponseReader
         var calls = new SortedDictionary<int, JsonObject>();
         var presentFields = new HashSet<string>();
         string? responseId = null;
+        var started = DateTimeOffset.UtcNow;
+        var localId = Guid.NewGuid().ToString("N");
+        string? pendingEvent = null, failure = null, unreadTransport = null;
+        var completed = false;
+        var jsonDecoded = false;
         JsonNode? responseUsage = null;
         string? finish = null;
         var done = false;
@@ -64,11 +69,14 @@ public static class ModelResponseReader
             if (data.Length == 0) return;
             var value = data.ToString().TrimEnd('\n');
             data.Clear();
+            pendingEvent = value;
             if (done) throw new InvalidDataException("Data after SSE completion.");
-            if (value == "[DONE]") { done = true; return; }
+            if (value == "[DONE]") { done = true; pendingEvent = null; return; }
             using var document = JsonDocument.Parse(value);
             if (document.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
                 responseId = id.GetString();
+            if (document.RootElement.TryGetProperty("model", out var modelValue) && modelValue.ValueKind == JsonValueKind.String)
+                model = modelValue.GetString();
             if (document.RootElement.TryGetProperty("usage", out var usageValue) && usageValue.ValueKind == JsonValueKind.Object)
                 responseUsage = JsonNode.Parse(usageValue.GetRawText());
             capturedUsage.Read(document.RootElement);
@@ -102,11 +110,10 @@ public static class ModelResponseReader
                     if (delta.TryGetProperty(field, out var part) && part.ValueKind != JsonValueKind.Null)
                     {
                         var fragment = part.GetString()!;
-                        budget.Add(field, fragment.Length);
-                        log?.Invoke($"MODEL {field}: {fragment}");
                         if (field == "content") text.Append(fragment);
                         else if (field == "reasoning") reasoning.Append(fragment);
                         else reasoningContent.Append(fragment);
+                        budget.Add(field, fragment.Length);
                     }
                 }
                 if (delta.TryGetProperty("tool_calls", out var toolCalls))
@@ -120,106 +127,159 @@ public static class ModelResponseReader
                             if (call.TryGetProperty(field, out var part))
                             {
                                 var fragment = part.GetString()!;
-                                budget.Add("tool_calls", fragment.Length);
                                 target[field] = target[field]!.GetValue<string>() + fragment;
+                                budget.Add("tool_calls", fragment.Length);
                             }
                         if (call.TryGetProperty("function", out var function))
                             foreach (var field in new[] { "name", "arguments" })
                                 if (function.TryGetProperty(field, out var part))
                                 {
                                     var fragment = part.GetString()!;
-                                    budget.Add("tool_calls", fragment.Length);
                                     target["function"]![field] = target["function"]![field]!.GetValue<string>() + fragment;
+                                    budget.Add("tool_calls", fragment.Length);
                                 }
                     }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null) finish = reason.GetString();
             }
+            pendingEvent = null;
         }
-        var buffer = new char[4096];
-        int count;
-        while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
+        try
         {
-            // Retain received partial content even when canceled or malformed. Never log HTTP headers/URLs.
-            log?.Invoke("HTTP response data: " + new string(buffer, 0, count));
-            total += count;
-            if (total > parameters.TransportLimit) throw new InvalidDataException($"Model HTTP response budget exceeded: {total} characters received, limit {parameters.TransportLimit}; review incomplete.");
-            if (!streaming) { body.Append(buffer, 0, count); continue; }
-            for (var i = 0; i < count; i++)
+            var buffer = new char[4096];
+            int count;
+            while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
             {
-                var c = buffer[i];
-                if (c != '\n') { line.Append(c); continue; }
+                // Successful responses are logged once after assembly. Partial text and
+                // malformed trailing data are emitted by finally on any failure.
+                if (!streaming) body.Append(buffer, 0, count);
+                total += count;
+                if (total > parameters.TransportLimit)
+                {
+                    if (streaming) unreadTransport = new string(buffer, 0, count);
+                    throw new InvalidDataException($"Model HTTP response budget exceeded: {total} characters received, limit {parameters.TransportLimit}; review incomplete.");
+                }
+                if (!streaming) continue;
+                for (var i = 0; i < count; i++)
+                {
+                    var c = buffer[i];
+                    if (c != '\n') { line.Append(c); continue; }
+                    var current = line.ToString().TrimEnd('\r');
+                    line.Clear();
+                    if (current.Length == 0)
+                    {
+                        try { Event(); }
+                        catch { unreadTransport = new string(buffer, i + 1, count - i - 1); throw; }
+                    }
+                    else if (current.StartsWith("data:", StringComparison.Ordinal))
+                    {
+                        var start = current.Length > 5 && current[5] == ' ' ? 6 : 5;
+                        data.Append(current.AsSpan(start)).Append('\n');
+                    }
+                }
+            }
+            token.ThrowIfCancellationRequested();
+            if (!streaming)
+            {
+                var document = JsonDocument.Parse(body.ToString());
+                capturedUsage.Read(document.RootElement);
+                try
+                {
+                    if (document.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String) responseId = id.GetString();
+                    if (document.RootElement.TryGetProperty("model", out var modelValue) && modelValue.ValueKind == JsonValueKind.String) model = modelValue.GetString();
+                    var first = document.RootElement.GetProperty("choices")[0];
+                    var returned = first.GetProperty("message");
+                    foreach (var (field, target) in new[] { ("reasoning", reasoning), ("reasoning_content", reasoningContent), ("content", text) })
+                        if (returned.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String) target.Append(value.GetString());
+                    if (returned.TryGetProperty("tool_calls", out var returnedCalls) && returnedCalls.ValueKind == JsonValueKind.Array)
+                        foreach (var call in returnedCalls.EnumerateArray()) calls.Add(calls.Count, JsonNode.Parse(call.GetRawText())!.AsObject());
+                    if (first.TryGetProperty("finish_reason", out var finishValue) && finishValue.ValueKind == JsonValueKind.String) finish = finishValue.GetString();
+                    jsonDecoded = true;
+                    foreach (var choice in document.RootElement.GetProperty("choices").EnumerateArray())
+                    {
+                        var returnedMessage = choice.GetProperty("message");
+                        foreach (var field in new[] { "content", "reasoning", "reasoning_content" })
+                            if (returnedMessage.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null)
+                                budget.Add(field, value.GetString()!.Length);
+                        if (returnedMessage.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind != JsonValueKind.Null)
+                            foreach (var call in toolCalls.EnumerateArray())
+                            {
+                                foreach (var field in new[] { "id", "type" })
+                                    if (call.TryGetProperty(field, out var value)) budget.Add("tool_calls", value.GetString()!.Length);
+                                if (call.TryGetProperty("function", out var function))
+                                    foreach (var field in new[] { "name", "arguments" })
+                                        if (function.TryGetProperty(field, out var value)) budget.Add("tool_calls", value.GetString()!.Length);
+                            }
+                    }
+                }
+                catch { document.Dispose(); throw; }
+                completed = true;
+                return document;
+            }
+            // SSE dispatches the final event at EOF even when the producer omits the last blank line.
+            if (line.Length > 0)
+            {
                 var current = line.ToString().TrimEnd('\r');
                 line.Clear();
-                if (current.Length == 0) Event();
-                else if (current.StartsWith("data:", StringComparison.Ordinal))
+                if (current.StartsWith("data:", StringComparison.Ordinal))
                 {
                     var start = current.Length > 5 && current[5] == ' ' ? 6 : 5;
                     data.Append(current.AsSpan(start)).Append('\n');
                 }
             }
-        }
-        token.ThrowIfCancellationRequested();
-        if (!streaming)
-        {
-            var document = JsonDocument.Parse(body.ToString());
-            capturedUsage.Read(document.RootElement);
-            try
+            if (data.Length > 0) Event();
+            if (!done || finish is null || line.Length != 0 || data.Length != 0)
+                throw new InvalidDataException("Incomplete SSE response; review not saved.");
+            if (!calls.Keys.SequenceEqual(Enumerable.Range(0, calls.Count))) throw new InvalidDataException("Missing tool-call index.");
+            var message = new JsonObject
             {
-                foreach (var choice in document.RootElement.GetProperty("choices").EnumerateArray())
+                ["role"] = "assistant",
+                ["content"] = text.ToString(),
+                ["tool_calls"] = new JsonArray(calls.Values.Select(x => (JsonNode)x).ToArray())
+            };
+            if (!presentFields.Contains("content")) message.Remove("content");
+            if (presentFields.Contains("reasoning")) message["reasoning"] = reasoning.ToString();
+            if (presentFields.Contains("reasoning_content")) message["reasoning_content"] = reasoningContent.ToString();
+            var assembled = JsonDocument.Parse(new JsonObject
+            {
+                ["id"] = responseId,
+                ["usage"] = responseUsage,
+                ["choices"] = new JsonArray(new JsonObject
                 {
-                    var returnedMessage = choice.GetProperty("message");
-                    foreach (var field in new[] { "content", "reasoning", "reasoning_content" })
-                        if (returnedMessage.TryGetProperty(field, out var value) && value.ValueKind != JsonValueKind.Null)
-                            budget.Add(field, value.GetString()!.Length);
-                    if (returnedMessage.TryGetProperty("tool_calls", out var toolCalls) && toolCalls.ValueKind != JsonValueKind.Null)
-                        foreach (var call in toolCalls.EnumerateArray())
-                        {
-                            foreach (var field in new[] { "id", "type" })
-                                if (call.TryGetProperty(field, out var value)) budget.Add("tool_calls", value.GetString()!.Length);
-                            if (call.TryGetProperty("function", out var function))
-                                foreach (var field in new[] { "name", "arguments" })
-                                    if (function.TryGetProperty(field, out var value)) budget.Add("tool_calls", value.GetString()!.Length);
-                        }
+                    ["finish_reason"] = finish,
+                    ["message"] = message
+                })
+            }.ToJsonString());
+            completed = true;
+            return assembled;
+        }
+        catch (Exception error)
+        {
+            failure = error.GetType().Name + ": " + error.Message;
+            throw;
+        }
+        finally
+        {
+            if (log is not null)
+            {
+                var status = completed && finish is not ("length" or "content_filter") ? "completed" : "incomplete";
+                var block = new StringBuilder($"MODEL response | response_id={localId} | request_id={responseId ?? "unavailable"} | model={model ?? "unavailable"} | status={status}\n");
+                block.AppendLine($"started: {started:O}; finish_reason: {finish ?? "unavailable"}");
+                if (failure is not null) block.AppendLine("error: " + failure);
+                foreach (var (field, value) in new[] { ("reasoning", reasoning), ("reasoning_content", reasoningContent), ("content", text) })
+                    if (value.Length > 0) block.AppendLine().AppendLine(field + ":").Append(value).AppendLine();
+                if (calls.Count > 0)
+                {
+                    block.AppendLine().AppendLine("tool_calls:");
+                    foreach (var call in calls.Values) block.AppendLine(call.ToJsonString());
                 }
-            }
-            catch { document.Dispose(); throw; }
-            LogReturnedMessage(document.RootElement, log);
-            return document;
-        }
-        // SSE dispatches the final event at EOF even when the producer omits the last blank line.
-        if (line.Length > 0)
-        {
-            var current = line.ToString().TrimEnd('\r');
-            line.Clear();
-            if (current.StartsWith("data:", StringComparison.Ordinal))
-            {
-                var start = current.Length > 5 && current[5] == ' ' ? 6 : 5;
-                data.Append(current.AsSpan(start)).Append('\n');
+                if (!completed)
+                {
+                    var unparsed = streaming ? (pendingEvent ?? "") + data + line + unreadTransport : jsonDecoded ? "" : body.ToString();
+                    if (unparsed.Length > 0) block.AppendLine().AppendLine("Unparsed response data (incomplete or invalid):").Append(unparsed);
+                }
+                log(block.ToString());
             }
         }
-        if (data.Length > 0) Event();
-        if (!done || finish is null || line.Length != 0 || data.Length != 0)
-            throw new InvalidDataException("Incomplete SSE response; review not saved.");
-        if (!calls.Keys.SequenceEqual(Enumerable.Range(0, calls.Count))) throw new InvalidDataException("Missing tool-call index.");
-        var message = new JsonObject
-        {
-            ["role"] = "assistant",
-            ["content"] = text.ToString(),
-            ["tool_calls"] = new JsonArray(calls.Values.Select(x => (JsonNode)x).ToArray())
-        };
-        if (!presentFields.Contains("content")) message.Remove("content");
-        if (presentFields.Contains("reasoning")) message["reasoning"] = reasoning.ToString();
-        if (presentFields.Contains("reasoning_content")) message["reasoning_content"] = reasoningContent.ToString();
-        return JsonDocument.Parse(new JsonObject
-        {
-            ["id"] = responseId,
-            ["usage"] = responseUsage,
-            ["choices"] = new JsonArray(new JsonObject
-            {
-                ["finish_reason"] = finish,
-                ["message"] = message
-            })
-        }.ToJsonString());
     }
 
     public static string DescribeResponse(JsonElement root)
@@ -261,14 +321,4 @@ public static class ModelResponseReader
         return true;
     }
 
-    private static void LogReturnedMessage(JsonElement root, Action<string>? log)
-    {
-        if (log is null || !root.TryGetProperty("choices", out var choices) || choices.GetArrayLength() == 0)
-            return;
-        var choice = choices[0];
-        if (!choice.TryGetProperty("message", out var message)) return;
-        foreach (var field in new[] { "reasoning", "reasoning_content", "content" })
-            if (message.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String)
-                log($"MODEL {field}: {value.GetString()}");
-    }
 }

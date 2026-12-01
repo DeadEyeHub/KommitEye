@@ -8,6 +8,7 @@ type Entry = {
   id: number; reportName: string; repository: string; branch: string; sha: string;
   shortSha: string; subject: string; author: string; commitDate: string | null;
   savedAt: string; legacy: boolean; outcome: string; runId: number | null; archived: boolean; migrated: boolean;
+  fullLogAvailable: boolean;
   size: { files: number; addedLines: number; deletedLines: number; binaryFiles: number } | null;
 };
 type Page = { items: Entry[]; total: number; offset: number; limit: number };
@@ -21,7 +22,7 @@ const outcomeLabel = (value: string) => ({
 }[value] || t("Не определено", "Unknown"));
 
 export function Reports({ tick }: { tick: number }) {
-  const [preview, setPreview] = useState<{ url: string; title: string } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; title: string; reviewId?: number } | null>(null);
   const [feedback, setFeedback] = useState<number | null>(() => { const id = Number(new URLSearchParams(location.search).get("review")); return Number.isSafeInteger(id) && id > 0 ? id : null; });
   const [query, setQuery] = useState(new URLSearchParams(location.search).get("run") ?? "");
   const [archives, setArchives] = useState(new URLSearchParams(location.search).has("run"));
@@ -61,8 +62,12 @@ export function Reports({ tick }: { tick: number }) {
   }, [tick, search, sort, descending, offset, report, outcome, refresh, archives]);
   const changeSort = (value: string) => { setSort(value); setOffset(0); };
   const branchUrl = "/api/v1/reports/" + encodeURIComponent(report);
+  const previewReview = (entry: Entry) => setPreview({ url: "/api/v1/report-entries/" + entry.id,
+    title: entry.shortSha + " " + entry.subject, reviewId: entry.id });
   return <>
-    {preview && <ReportPreview key={preview.url} {...preview} close={() => setPreview(null)} />}
+    {preview && <ReportPreview key={preview.url} {...preview}
+      fullLogAvailable={page.items.find(entry => entry.id === preview.reviewId)?.fullLogAvailable ?? false}
+      close={() => setPreview(null)} />}
     {feedback && <section className="panel"><div className="section-heading"><h2>{t("Ответы автора", "Author responses")}</h2><button onClick={() => { setFeedback(null); history.replaceState(null, "", "/"); }}>{t("Закрыть", "Close")}</button></div><AuthorReviewView id={feedback} admin /></section>}
     <Heading title={t("Отчёты", "Reports")} description={t("Текущие ревью и архивные версии. Поиск по автору, SHA, ID запуска или тексту замечания.", "Current reviews and archived versions. Search author, SHA, run ID or finding text.")} />
     <label className="check"><input type="checkbox" checked={archives} onChange={e => { setArchives(e.target.checked); setOffset(0); }} />{t("Показать архивные версии", "Include archived versions")}</label>
@@ -121,7 +126,7 @@ export function Reports({ tick }: { tick: number }) {
           </div>
           <div className="review-content">
           <div className="review-entry-heading">
-            <h2><a href={url + "?format=html"} onClick={e => { e.preventDefault(); setPreview({ url, title: entry.shortSha + " " + entry.subject }); }}><code>{entry.shortSha}</code> {entry.subject || t("Без темы", "No subject")}</a></h2>
+            <h2><a href={url + "?format=html"} onClick={e => { e.preventDefault(); previewReview(entry); }}><code>{entry.shortSha}</code> {entry.subject || t("Без темы", "No subject")}</a></h2>
             <time dateTime={entry.savedAt} title={entry.legacy ? t("Дата изменения исходного файла", "Original file modified date") : t("Дата сохранения проверки", "Review saved date")}>{new Date(entry.savedAt).toLocaleString()}</time>
           </div>
           <p className="review-location" title={entry.repository}>{entry.repository}</p>
@@ -130,9 +135,10 @@ export function Reports({ tick }: { tick: number }) {
               ? `${entry.size.files} ${t("файлов", "files")} · +${entry.size.addedLines} / −${entry.size.deletedLines} ${t("строк", "lines")} · ${t("бинарных", "binary")}: ${entry.size.binaryFiles}`
               : t("не сохранён", "not recorded")}</p>
           <div className="report-downloads">
-            <a href={url + "?format=html"} onClick={e => { e.preventDefault(); setPreview({ url, title: entry.shortSha + " " + entry.subject }); }}>{t("Открыть проверку", "Open review")}</a>
+            <a href={url + "?format=html"} onClick={e => { e.preventDefault(); previewReview(entry); }}>{t("Открыть проверку", "Open review")}</a>
             <a href={url + "?download=true"}>{t("Скачать Markdown", "Download Markdown")}</a>
             <a href={url + "?format=html&download=true"}>{t("Скачать HTML", "Download HTML")}</a>
+            <ReportLogDownload reviewId={entry.id} available={entry.fullLogAvailable} />
             <button onClick={() => setFeedback(entry.id)}>{t("Ответы автора", "Author responses")}</button>
             <button onClick={() => { setReport(entry.reportName); setOffset(0); }}>{t("Все коммиты ветки", "All branch commits")}</button>
           </div>
@@ -148,7 +154,16 @@ export function Reports({ tick }: { tick: number }) {
   </>;
 }
 
-function ReportPreview({ url, title, close }: { url: string; title: string; close: () => void }) {
+function ReportLogDownload({ reviewId, available }: { reviewId: number; available: boolean }) {
+  const label = t("Скачать полный лог", "Download full log");
+  return available
+    ? <a className="download-button" href={`/api/v1/report-entries/${reviewId}/log`} download>{label}</a>
+    : <button disabled title={t("Лог не был сохранён или уже удалён из хранения.", "The log was not recorded or has already been removed.")}>{label}</button>;
+}
+
+function ReportPreview({ url, title, reviewId, fullLogAvailable = false, close }: {
+  url: string; title: string; reviewId?: number; fullLogAvailable?: boolean; close: () => void;
+}) {
   const [html, setHtml] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -175,6 +190,7 @@ function ReportPreview({ url, title, close }: { url: string; title: string; clos
       <div className="report-downloads">
         <a href={url + "?download=true"}>{t("Скачать Markdown", "Download Markdown")}</a>
         <a href={url + "?format=html&download=true"}>{t("Скачать HTML", "Download HTML")}</a>
+        {reviewId !== undefined && <ReportLogDownload reviewId={reviewId} available={fullLogAvailable} />}
       </div>
     </div>
   </Modal>;

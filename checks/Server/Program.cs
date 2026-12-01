@@ -127,6 +127,8 @@ try
         (await http.GetAsync("diagnostics/1")).StatusCode == HttpStatusCode.Unauthorized, "failure diagnostics require administrator access");
     Check((await http.GetAsync("diagnostics/log")).StatusCode == HttpStatusCode.Unauthorized &&
         (await http.GetAsync("projects/unknown/commits/abcd/diff")).StatusCode == HttpStatusCode.Unauthorized, "full logs and commit diff downloads require administrator access");
+    Check((await http.GetAsync("report-entries/1/log")).StatusCode == HttpStatusCode.Unauthorized,
+        "individual report logs require administrator access");
     Check((await http.PostAsJsonAsync("login",new {password="1"})).StatusCode == HttpStatusCode.Forbidden,"cross-site form commands blocked");
     http.DefaultRequestHeaders.Add("X-KommitEye-Client","web");
     Check((await http.PostAsJsonAsync("repositories/browse",new {path=repo})).StatusCode == HttpStatusCode.Unauthorized,"server file browsing requires authentication");
@@ -246,6 +248,15 @@ try
     var runPage = (await Get("review-runs?project=" + project.ProjectId)).AsArray();
     Check(runPage.Any(r => (long)r!["id"]! == runId && (string)r["status"]! == "completed"), "report and terminal run share a persisted run ID");
     Check((await http.GetStringAsync($"review-runs/{runId}/log")).Contains($"run={runId}"), "full run log is available independently of the visible tail");
+    Check((bool)commitEntry["fullLogAvailable"]!, "report entry advertises retained log availability");
+    using (var reportLog = await http.GetAsync($"report-entries/{entryId}/log"))
+        Check(reportLog.IsSuccessStatusCode && reportLog.Content.Headers.ContentType?.MediaType == "text/plain" &&
+            reportLog.Content.Headers.ContentDisposition?.DispositionType == "attachment" &&
+            (await reportLog.Content.ReadAsStringAsync()).Contains($"===== run={runId} ====="),
+            "report log downloads the linked run as a text attachment");
+    using (var missingLog = await http.GetAsync("report-entries/9223372036854775807/log"))
+        Check(missingLog.StatusCode == HttpStatusCode.NotFound && missingLog.Content.Headers.ContentDisposition is null &&
+            missingLog.Content.Headers.ContentType?.MediaType == "application/json", "missing report log returns an error instead of an empty attachment");
     Check((await Get("model-performance?project=" + project.ProjectId)).AsArray().Count == 1, "model performance API includes completed project reviews");
     Check((await http.GetAsync("model-performance?paired=true")).StatusCode == HttpStatusCode.BadRequest, "paired comparison requires two different configurations");
     Check((await http.GetAsync("tool-calls/999999_001")).StatusCode == HttpStatusCode.NotFound, "missing or expired call returns an explicit not-found response");
@@ -316,6 +327,9 @@ try
     var journalBefore=await http.GetStringAsync($"projects/{project.ProjectId}/log");
     Check((await http.GetStringAsync($"projects/{project.ProjectId}/log?details=true&legacy=true")).Contains("fixture archived log"),"legacy log includes persisted rotated history separately from run logs");
     await Post($"projects/{project.ProjectId}/log/clear?details=true",new {});
+    Check(!(bool)(await Get("report-entries?q=" + sha))["items"]![0]!["fullLogAvailable"]! &&
+        (await http.GetAsync($"report-entries/{entryId}/log")).StatusCode == HttpStatusCode.NotFound,
+        "cleared report logs disable downloads and reject stale links");
     Check((await http.GetStringAsync($"projects/{project.ProjectId}/log?details=true")) == "" && !File.Exists(detailPath) && !File.Exists(detailPath+".1"),"clear removes detailed log and rotated archive");
     Check(await http.GetStringAsync($"projects/{project.ProjectId}/log") == journalBefore && (await Get("reports")).AsArray().Count==1,"clearing details preserves journal and reports");
     Check((await Get("jobs")).AsArray().Count==3,"job history survives restart");

@@ -207,6 +207,17 @@ api.MapGet("/report-entries", (string? q, string? sort, bool? descending, int? o
     try { return Results.Ok(reports.Browse(q, sort ?? "saved", descending ?? true, offset ?? 0, limit ?? 50, report, outcome, archives == true)); }
     catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
 });
+api.MapGet("/report-entries/{id:long}/log", async (long id, ReportStore store, HttpContext context) =>
+{
+    context.Response.ContentType = "text/plain; charset=utf-8";
+    context.Response.Headers.ContentDisposition = $"attachment; filename=review-{id}-full.log";
+    if (!await store.TryWriteReviewLogAsync(context.Response.Body, id, context.RequestAborted))
+    {
+        context.Response.Headers.Remove("Content-Disposition");
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        await context.Response.WriteAsJsonAsync(new { error = "Full log unavailable: not recorded or already removed. / Полный лог недоступен: не сохранён или уже удалён." }, context.RequestAborted);
+    }
+});
 api.MapGet("/report-entries/{id:long}", (long id, string? format, bool? download, ReportWriter reports) =>
 {
     var markdown = reports.ReadReview(id);

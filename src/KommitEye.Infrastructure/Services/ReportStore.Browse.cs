@@ -6,7 +6,7 @@ namespace KommitEye.Services;
 public sealed record ReviewReportEntry(long Id, string ReportName, string Repository, string Branch,
     string Sha, string Subject, string Author, DateTimeOffset? CommitDate, DateTimeOffset SavedAt,
     bool Legacy, string Outcome, long? RunId = null, bool Archived = false, bool Migrated = false,
-    string Message = "", CommitSize? Size = null)
+    string Message = "", CommitSize? Size = null, bool FullLogAvailable = false)
 {
     public string SizeLabel => Size is { } size ? Localization.Format("{0} files; +{1} / -{2}; binary: {3}",
         "Файлов: {0}; +{1} / -{2}; бинарных: {3}", size.Files, size.AddedLines, size.DeletedLines, size.BinaryFiles)
@@ -95,6 +95,8 @@ public sealed partial class ReportStore
                     r.reviewed_at IS NULL AS legacy,r.markdown,r.author_email,r.run_id,r.archived,
                     COALESCE((SELECT legacy FROM review_runs WHERE id=r.run_id),0) AS migrated,
                     COALESCE(d.message,'') AS message,d.files,d.added_lines,d.deleted_lines,d.binary_files,
+                    EXISTS(SELECT 1 FROM review_runs rr WHERE rr.id=r.run_id AND rr.details_retained=1
+                        AND EXISTS(SELECT 1 FROM run_logs l WHERE l.run_id=rr.id)) AS full_log_available,
                     CASE
                         WHEN r.reviewed_at IS NULL THEN legacy_outcome(r.markdown)
                         WHEN substr(r.failure,1,14)='[budget-skip] ' THEN 'skipped'
@@ -123,7 +125,7 @@ public sealed partial class ReportStore
         var total = (long)count.ExecuteScalar()!;
         using var command = Command(db, transaction, source + $"""
             SELECT id,name,repository,branch,commit_sha,subject,author,commit_date,saved_at,legacy,outcome,run_id,archived,migrated,
-                message,files,added_lines,deleted_lines,binary_files FROM matches
+                message,files,added_lines,deleted_lines,binary_files,full_log_available FROM matches
             ORDER BY ({order}) IS NULL, {order} {(descending ? "DESC" : "ASC")},id {(descending ? "DESC" : "ASC")}
             LIMIT $limit OFFSET $offset
             """, ("$query", query), ("$name", reportName), ("$outcome", outcome), ("$limit", limit), ("$offset", offset), ("$archives", includeArchived));
@@ -134,7 +136,8 @@ public sealed partial class ReportStore
                 rows.IsDBNull(7) ? null : DateTimeOffset.Parse(rows.GetString(7), CultureInfo.InvariantCulture),
                 DateTimeOffset.Parse(rows.GetString(8), CultureInfo.InvariantCulture), rows.GetBoolean(9), rows.GetString(10),
                 rows.IsDBNull(11) ? null : rows.GetInt64(11), rows.GetBoolean(12), rows.GetBoolean(13), rows.GetString(14),
-                rows.IsDBNull(15) ? null : new CommitSize(rows.GetInt32(15), rows.GetInt64(16), rows.GetInt64(17), rows.GetInt32(18))));
+                rows.IsDBNull(15) ? null : new CommitSize(rows.GetInt32(15), rows.GetInt64(16), rows.GetInt64(17), rows.GetInt32(18)),
+                rows.GetBoolean(19)));
         transaction.Commit();
         return new(items, total, offset, limit);
     }

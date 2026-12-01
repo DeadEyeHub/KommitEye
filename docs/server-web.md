@@ -44,6 +44,13 @@ selection. Missing repository/branch selections produce validation errors before
 a job is created. Clicking a report opens its formatted HTML in a new tab;
 separate Markdown and HTML download links remain available.
 
+Each review card and its preview include **Download full log / Скачать полный лог**.
+The download contains only that review's run, including for archived reviews of
+the same commit. It streams the complete retained log without the journal's tail
+limit. The button is disabled when no log was recorded or its details were cleared
+or expired. `GET /api/v1/report-entries/{id}/log` requires administrator access and
+returns 404 if the log is no longer available, including for stale download links.
+
 **Review all branches / Запустить все ветки** in the selected project's panel
 queues the latest commit of every known local and remote-tracking branch.
 It captures the branch tips when the batch starts, excludes symbolic aliases,

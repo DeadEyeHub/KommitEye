@@ -66,6 +66,7 @@ public sealed partial class ReportStore
         if (offset < 0 || filter is not ("" or "bug" or "clean" or "pending")) throw new ArgumentException("Invalid review filter.");
         using var db = Open();
         using var command = Command(db, null, AuthorSelect + """
+            AND r.archived=0
             AND ($filter='' OR ($filter='bug' AND EXISTS(SELECT 1 FROM findings f WHERE f.review_id=r.id))
             OR ($filter='clean' AND r.failure IS NULL AND r.unstructured_response IS NULL AND r.reviewed_at IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id)

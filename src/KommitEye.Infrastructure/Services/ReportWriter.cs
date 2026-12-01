@@ -9,6 +9,7 @@ public sealed class ReportWriter
 {
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ReportStore _store;
+    public ReportStore Store => _store;
 
     public ReportWriter() : this(new ReportStore(AppPaths.DataDirectory)) { }
     public ReportWriter(ReportStore store) => _store = store;
@@ -16,8 +17,8 @@ public sealed class ReportWriter
     public IReadOnlyList<ReportSummary> List() => _store.List();
     public string? Read(string name) => _store.Read(name);
     public ReviewReportPage Browse(string? query = null, string sort = "saved", bool descending = true,
-        int offset = 0, int limit = 50, string? reportName = null, string? outcome = null) =>
-        _store.Browse(query, sort, descending, offset, limit, reportName, outcome);
+        int offset = 0, int limit = 50, string? reportName = null, string? outcome = null, bool includeArchived = false) =>
+        _store.Browse(query, sort, descending, offset, limit, reportName, outcome, includeArchived);
     public string? ReadReview(long id) => _store.ReadReview(id);
 
     public string GetReportPath(string repositoryPath, string branch, string? repositoryIdentity = null)

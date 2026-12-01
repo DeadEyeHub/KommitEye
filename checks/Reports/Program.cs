@@ -34,7 +34,7 @@ try
     File.WriteAllText(Path.Combine(directory, "reports", "unknown.md"), "# Неизвестный отчёт\nТекст без маркеров.");
     writer = new ReportWriter();
     Check(writer.List().Count == 2, "legacy files imported, including unknown format");
-    Check((long)Scalar("SELECT count(*) FROM reviews")! == 2, "manual duplicates coalesced; fenced markers ignored");
+    Check((long)Scalar("SELECT count(*) FROM reviews WHERE archived=0")! == 2, "manual duplicates coalesced; fenced markers ignored");
     Check((string)Scalar($"SELECT original_markdown FROM legacy_imports WHERE name='{legacyName}'")! == old + manual + fenced,
         "original legacy text preserved without loss");
     var imported = writer.Read(legacyName)!;
@@ -54,17 +54,17 @@ try
         "worktree identity binds legacy group; repeat replaces imported commit");
     Check(report.IndexOf("aaaaaaaa", StringComparison.Ordinal) < report.IndexOf("bbbbbbbb", StringComparison.Ordinal),
         "replacement keeps original commit position");
-    Check((long)Scalar("SELECT count(*) FROM findings")! == 1, "structured findings stored");
+    Check((long)Scalar("SELECT count(*) FROM findings f JOIN reviews r ON r.id=f.review_id WHERE r.archived=0")! == 1, "structured findings stored");
     Check(result.ReportMarkdown.Contains("Ошибка") && result.RepositoryIdentity == identity && result.AuthorEmail == commit.AuthorEmail,
         "mail notification payload preserved");
     Check(writer.List().Single(r => r.Name == legacyName).Size == Encoding.UTF8.GetByteCount(report), "API size matches UTF-8 export");
 
     await writer.AppendAsync(repository, "main", commit, new ReviewResult { EmptyDiff = true }, true, default, identity);
-    Check((long)Scalar("SELECT count(*) FROM findings")! == 0 && !writer.Read(legacyName)!.Contains("Ошибка"),
-        "repeat removes stale findings");
+    Check((long)Scalar("SELECT count(*) FROM findings f JOIN reviews r ON r.id=f.review_id WHERE r.archived=0")! == 0 && !writer.Read(legacyName)!.Contains("Ошибка"),
+        "repeat archives old findings and excludes them from the current report");
     await writer.AppendAsync(repository, "develop", commit, result, false, default, identity);
     await writer.AppendAsync(Path.Combine(directory, "other"), "main", commit, result, false, default);
-    Check((long)Scalar("SELECT count(*) FROM reviews")! == 4, "same SHA is distinct in other branches and repositories");
+    Check((long)Scalar("SELECT count(*) FROM reviews WHERE archived=0")! == 4, "same SHA is distinct in other branches and repositories");
 
     // Abort after the review upsert and deletion of old findings: the entire transaction must roll back.
     Scalar("CREATE TRIGGER reject_finding BEFORE INSERT ON findings BEGIN SELECT RAISE(ABORT,'fixture'); END;");
@@ -86,7 +86,7 @@ try
     Check(writer.Read(legacyName) == before, "cancellation leaves stored report intact");
     await Task.WhenAll(Enumerable.Range(1, 12).Select(i => new ReportWriter().AppendAsync(repository, "main",
         commit with { Sha = i.ToString("x40") }, new ReviewResult(), false, default, identity)));
-    Check((long)Scalar("SELECT count(*) FROM reviews")! == 16, "concurrent writers preserve all commits");
+    Check((long)Scalar("SELECT count(*) FROM reviews WHERE archived=0")! == 16, "concurrent writers preserve all commits");
     var ascending = writer.Browse(sort: "sha", descending: false, limit: 200);
     var descending = writer.Browse(sort: "sha", descending: true, limit: 200);
     Check(ascending.Total == 16 && ascending.Items.Select(r => r.Id).Reverse().SequenceEqual(descending.Items.Select(r => r.Id)),
@@ -122,6 +122,7 @@ try
         "original Markdown file untouched");
     Check(new ReportWriter().List().Count == 4, "restart retains SQLite-only reports");
     OutcomeChecks.Run(Path.Combine(directory, "outcome-checks"));
+    await RunHistoryChecks.Run(Path.Combine(directory, "run-history"));
 }
 finally
 {

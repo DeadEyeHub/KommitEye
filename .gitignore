@@ -11,6 +11,7 @@ reports.db
 reports.db-wal
 reports.db-shm
 reports.db-journal
+reports.pre-*.db*
 bin/
 obj/
 dist/

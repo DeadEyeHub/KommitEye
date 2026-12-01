@@ -15,6 +15,7 @@ public sealed partial class ReportStore
     public ReportStore(string directory)
     {
         Directory.CreateDirectory(directory);
+        var existing = File.Exists(Path.Combine(directory, "reports.db"));
         _connection = new SqliteConnectionStringBuilder
         {
             DataSource = Path.Combine(directory, "reports.db"),
@@ -24,7 +25,12 @@ public sealed partial class ReportStore
         using var db = Open();
         using var version = Command(db, null, "PRAGMA user_version");
         var current = Convert.ToInt32(version.ExecuteScalar());
-        if (current > 3) throw new InvalidOperationException("Unsupported reports database version.");
+        if (current > 4) throw new InvalidOperationException("Unsupported reports database version.");
+        if (existing && current < 4 && !File.Exists(Path.Combine(directory, "reports.pre-4.2.0.db")))
+        {
+            using var backup = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(directory, "reports.pre-4.2.0.db"), Pooling = false }.ToString());
+            backup.Open(); db.BackupDatabase(backup);
+        }
         using (var wal = Command(db, null, "PRAGMA journal_mode=WAL")) wal.ExecuteNonQuery();
         using (var transaction = db.BeginTransaction())
         {
@@ -61,7 +67,6 @@ public sealed partial class ReportStore
                     review_id INTEGER PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE);
                 CREATE TABLE IF NOT EXISTS excluded_reviews(
                     review_id INTEGER PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE);
-                PRAGMA user_version=2;
                 """);
             schema.ExecuteNonQuery();
             // Repair the first experimental build's schema without losing its reports.
@@ -81,7 +86,9 @@ public sealed partial class ReportStore
             CreateAuthorSchema(db, transaction);
             transaction.Commit();
         }
+        MigrateRuns(db);
         ImportLegacy(db, Path.Combine(directory, "reports"));
+        BindImportedRuns(db);
     }
 
     private SqliteConnection Open()
@@ -139,7 +146,7 @@ public sealed partial class ReportStore
                 var end = i + 1 < entries.Count ? entries[i + 1].Offset : markdown.Length;
                 using var review = Command(db, transaction, """
                     INSERT INTO reviews(group_id,commit_sha,markdown) VALUES($group,$sha,$markdown)
-                    ON CONFLICT(group_id,commit_sha) DO UPDATE SET markdown=excluded.markdown
+                    ON CONFLICT(group_id,commit_sha) WHERE archived=0 DO UPDATE SET markdown=excluded.markdown
                     """, ("$group", groupId), ("$sha", entry.Sha), ("$markdown", markdown[entry.Offset..end]));
                 review.ExecuteNonQuery();
             }
@@ -200,26 +207,27 @@ public sealed partial class ReportStore
                 """, ("$key", key), ("$branch", branch), ("$now", now), ("$id", groupId));
             bind.ExecuteNonQuery();
         }
-        using (var answered = Command(db, transaction, """
-            SELECT 1 FROM author_feedback a JOIN reviews r ON r.id=a.review_id
-            WHERE r.group_id=$group AND r.commit_sha=$sha LIMIT 1
-            """, ("$group", groupId), ("$sha", commit.Sha.ToLowerInvariant())))
-            if (answered.ExecuteScalar() is not null)
-                throw new InvalidOperationException("This review has author responses and cannot be overwritten.");
+        var runId = ReviewTrace.Current?.RunId;
+        if (runId is null)
+        {
+            using var run = Command(db, transaction, """
+                INSERT INTO review_runs(project_id,repository,branch,sha,started_at,finished_at,status,details_retained,legacy)
+                VALUES($project,$repository,$branch,$sha,$now,$now,'imported',0,1) RETURNING id
+                """, ("$project", "legacy:" + groupId), ("$repository", key), ("$branch", branch), ("$sha", commit.Sha), ("$now", now));
+            runId = (long)run.ExecuteScalar()!;
+        }
+        using (var archive = Command(db, transaction,
+            "UPDATE reviews SET archived=1 WHERE group_id=$group AND commit_sha=$sha AND archived=0",
+            ("$group", groupId), ("$sha", commit.Sha.ToLowerInvariant()))) archive.ExecuteNonQuery();
         using var save = Command(db, transaction, """
             INSERT INTO reviews(group_id,commit_sha,author,author_email,commit_date,subject,reviewed_at,
-                manual,failure,empty_diff,duration_ticks,unstructured_response,markdown)
-            VALUES($group,$sha,$author,$email,$date,$subject,$now,$manual,$failure,$empty,$duration,$raw,$markdown)
-            ON CONFLICT(group_id,commit_sha) DO UPDATE SET
-                author=excluded.author,author_email=excluded.author_email,commit_date=excluded.commit_date,
-                subject=excluded.subject,reviewed_at=excluded.reviewed_at,manual=excluded.manual,
-                failure=excluded.failure,empty_diff=excluded.empty_diff,duration_ticks=excluded.duration_ticks,
-                unstructured_response=excluded.unstructured_response,markdown=excluded.markdown
+                manual,failure,empty_diff,duration_ticks,unstructured_response,markdown,run_id)
+            VALUES($group,$sha,$author,$email,$date,$subject,$now,$manual,$failure,$empty,$duration,$raw,$markdown,$run)
             RETURNING id
             """, ("$group", groupId), ("$sha", commit.Sha.ToLowerInvariant()), ("$author", commit.Author),
             ("$email", commit.AuthorEmail), ("$date", commit.Date.ToString("O")), ("$subject", commit.Subject),
             ("$now", now), ("$manual", manual), ("$failure", result.BudgetSkipped ? "[budget-skip] " + result.Failure : result.Failure), ("$empty", result.EmptyDiff),
-            ("$duration", result.AnalysisDuration?.Ticks), ("$raw", result.UnstructuredResponse), ("$markdown", markdown));
+            ("$duration", result.AnalysisDuration?.Ticks), ("$raw", result.UnstructuredResponse), ("$markdown", markdown), ("$run", runId));
         var reviewId = (long)save.ExecuteScalar()!;
         using (var scope = Command(db, transaction, result.AllFilesExcluded
             ? "INSERT OR IGNORE INTO excluded_reviews(review_id) VALUES($id)"
@@ -256,7 +264,7 @@ public sealed partial class ReportStore
         using var db = Open();
         using var command = Command(db, null, """
             SELECT g.name,g.modified,length(CAST(g.header AS BLOB)) +
-                COALESCE((SELECT SUM(length(CAST(r.markdown AS BLOB))) FROM reviews r WHERE r.group_id=g.id),0)
+                COALESCE((SELECT SUM(length(CAST(r.markdown AS BLOB))) FROM reviews r WHERE r.group_id=g.id AND r.archived=0),0)
             FROM report_groups g WHERE g.archived=0 ORDER BY g.modified DESC,g.id DESC
             """);
         using var rows = command.ExecuteReader();
@@ -278,7 +286,7 @@ public sealed partial class ReportStore
             id = row.GetInt64(0);
             text.Append(row.GetString(1));
         }
-        using var entries = Command(db, transaction, "SELECT markdown FROM reviews WHERE group_id=$id ORDER BY id", ("$id", id));
+        using var entries = Command(db, transaction, "SELECT markdown FROM reviews r WHERE group_id=$id AND archived=0 ORDER BY (SELECT MIN(h.id) FROM reviews h WHERE h.group_id=r.group_id AND h.commit_sha=r.commit_sha)", ("$id", id));
         using (var rows = entries.ExecuteReader()) while (rows.Read()) text.Append(rows.GetString(0));
         transaction.Commit();
         return text.ToString();

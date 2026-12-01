@@ -1,0 +1,96 @@
+# Review history and model performance (4.2.0)
+
+Each attempt to review a commit has a persistent `run_id` in `reports.db`.
+Monitoring a project can produce many review runs. Starting/stopping monitoring,
+starting a review, and its terminal outcome are separate journal events.
+
+## Calls and diagnostics
+
+Every model tool invocation and automatic finding-audit tool invocation receives
+`call_id = <run_id>_<sequence>`, for example `42_003`. SQLite allocates the sequence
+atomically before execution, so it remains unique across concurrent calls and
+store restarts. The model provider's own ID is a separate `provider_call_id`.
+An identical tool/argument invocation following a failed or timed-out invocation
+records `retry_of`; successful earlier calls are not classified as retries.
+
+The call record contains its start/end timestamps, status, duration, arguments,
+result and error. The same local ID appears in detailed log events and in the
+project journal when a tool fails. Credentials are redacted before persistence.
+On host startup, unfinished calls/runs become `interrupted`; their duration is
+unknown, not a completed-review timing sample.
+
+## Retention and old data
+
+Full logs and individual tool-call payloads are retained for the last **100
+finished attempts per project**, ordered by run ID, plus active attempts.
+Completed, failed, canceled, paused and skipped attempts all count. Cleanup
+removes entire run details; it preserves run metadata, reports, model usage and
+compact per-run/tool counters. Manual detail cleanup also preserves active runs.
+Compact counters are retained per run, allowing date-range aggregation and
+same-commit comparisons after raw details expire.
+
+Existing `journal.log` and `model.log` files remain separate. Legacy rotated
+history and Git activity outside a review can be opened through the legacy-log
+option. New review details are written to SQLite instead of those rotating files.
+Journal retention remains independent of the 100-attempt detailed-log policy.
+
+Before migrating an existing database, the application writes a consistent SQLite
+backup named `reports.pre-4.2.0.db`. The migration preserves review IDs, Markdown,
+findings and author responses, and assigns old reviews imported run records.
+Unknown model/call information is not fabricated. Imported runs do not contribute
+to model comparisons. Previously overwritten review versions cannot be recovered
+from the current database; the migration cannot recreate them.
+
+Each repeated review saves a new report version and archives the prior current
+version in one transaction. Old report URLs and author responses remain valid.
+Current branch exports omit archived versions. The archive toggle shows previous
+versions; reports are never subject to the 100-run log limit. Canceling before a
+new report is saved leaves the current report unchanged. A persisted failure report
+is itself a new report version.
+
+## Comparing models
+
+The model configuration key snapshots model ID, provider endpoint (without URL
+credentials/query) and parameters. Profile display-name and API-key changes do
+not reassign historical statistics. Distinct parameter configurations remain
+separate, even if they use the same model ID.
+
+Statistics include review outcomes, median/p95 duration of completed reviews,
+input/output/total tokens, missing usage, tool calls, errors, timeouts, repeats,
+tool duration and result characters. Token averages include all attempts and can
+be understated when provider usage is missing; the UI identifies missing usage.
+Finding counts are descriptive, not a quality score.
+
+Select a project, date interval and model configurations. Same-commit mode requires
+two different configurations and uses the latest attempt of each on the same
+project/repository/branch/SHA within the interval, excluding unmatched commits.
+Dates are stored in UTC; UI date filters use the user's local day boundaries.
+
+## Interface and API
+
+Desktop: open **Log → Review history / Model performance**. The report browser
+has an archive toggle. Logs open at the bottom, preserve the reader's position
+when they scroll upward, and have a button to return to the newest entries.
+
+Web: open project logs and select **Review history** or **Model performance**.
+Use the call-ID field to find a call, or download a full run/call log. Visible
+tails are bounded to 500 records / 128,000 characters; downloads contain all
+retained events. Expired detail records are identified explicitly.
+
+Administrator-authenticated endpoints under `/api/v1`:
+
+- `GET /review-runs?project=<id>&before=<run_id>` — newest 100 run summaries.
+- `GET /review-runs/<id>/logs?after=<event_id>&call=<call_id>` — paged events.
+- `GET /review-runs/<id>/log?tail=true` — bounded tail; `download=true` downloads
+  the full retained log; optional `call` restricts the full log to one call.
+- `GET /tool-calls/<call_id>` — arguments, outcome and diagnostic details.
+- `GET /model-performance?project=<id>&from=<ISO>&to=<ISO>` — model statistics;
+  `to` is exclusive; `modelA`, `modelB`, `paired=true` select a paired comparison.
+- `GET /report-entries?archives=true` — include archived report versions;
+  each entry includes `runId` and `archived`.
+- `GET /projects/<id>/log?details=true&legacy=true` — legacy/shared Git log.
+
+Regression coverage: `checks/Reports` (including v3 migration, retention,
+concurrency, redaction and model comparisons), `checks/Authors`, `checks/Server`,
+`checks/ProjectLifecycle`, `checks/BudgetSkip`, `checks/Streaming`, and the Windows
+`checks/ReviewUi` fixture for native rendering and log-scroll behavior.

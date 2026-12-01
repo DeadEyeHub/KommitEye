@@ -7,10 +7,14 @@ contains two applications sharing the same review engine:
 
 | Application | Interface | Windows x64 distribution |
 | --- | --- | --- |
-| Desktop 3.7.0 | WPF desktop app with a system tray icon | Self-contained EXE |
-| Service 3.7.0 | ASP.NET Core server with a bundled React browser UI | Windows service MSI or portable ZIP |
+| Desktop 4.2.0 | WPF desktop app with a system tray icon | Self-contained EXE |
+| Service 4.2.0 | ASP.NET Core server with a bundled React browser UI | Windows service MSI or portable ZIP |
 
 Both support multiple repositories, review reports and mail notifications.
+Version 4.2.0 adds persistent run/call IDs, full logs for the last 100 review
+attempts per project, archived report versions and model performance comparison.
+See [review history and model statistics](docs/review-history.md) for retention,
+migration and diagnostic lookup.
 Service also provides an email-code author portal: authors see their own reviewed
 commits, confirm bugs or mark false positives, and leave comments. Administrators
 configure sign-in limits and optional false-positive email alerts. See

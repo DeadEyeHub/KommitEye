@@ -82,8 +82,9 @@ try { reports.Respond(review.Id, 0, "a@example.invalid", "confirmed", "", false,
 reports.Respond(review.Id, 0, "a@example.invalid", "false_positive", "Future feature placeholder", true, review.SavedAt);
 reports.Respond(review.Id, 0, "a@example.invalid", "false_positive", "Updated explanation", true, review.SavedAt);
 Check(reports.PendingPortalNotices().Count(n => n.Kind == "feedback") == 1, "comment edits do not enqueue duplicate false-positive notices");
-try { Seed(new string('a', 40), "a@example.invalid"); throw new Exception("Answered review overwritten"); } catch (InvalidOperationException) { }
-Check(new ReportStore(data).AuthorDetail(review.Id, "a@example.invalid")!.Findings[0].Comment == "Updated explanation", "responses survive restart and blocked rechecks");
+Seed(new string('a', 40), "a@example.invalid");
+Check(reports.AuthorReviews("a@example.invalid").Any(r => r.Id != review.Id && r.Sha == review.Sha), "rechecking an answered review creates a new current version");
+Check(new ReportStore(data).AuthorDetail(review.Id, "a@example.invalid")!.Findings[0].Comment == "Updated explanation", "responses and old links survive restart and rechecks");
 
 using var smtp = new FixtureSmtp(args.Contains("--preview"));
 var smtpTask = smtp.Run();

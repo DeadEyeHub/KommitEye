@@ -346,9 +346,16 @@ public sealed partial class ModelClient
                         string result;
                         try
                         {
-                            if (plan != null && name == "git_diff") throw new ArgumentException("Use the supplied packet and targeted context tools.");
-                            result = await tools.ExecuteAsync(name, arguments, cancellationToken, trace =>
-                                log?.Invoke($"Git command for tool {callNumber} ({callId}): {JsonSerializer.Serialize(trace)}"));
+                            result = await ReviewTrace.InvokeToolAsync(name, arguments, callId, async localId =>
+                            {
+                                if (plan != null && name == "git_diff") throw new ArgumentException("Use the supplied packet and targeted context tools.");
+                                return await tools.ExecuteAsync(name, arguments, cancellationToken, trace =>
+                                {
+                                    var message = $"Git command for call_id={localId ?? callId}: {JsonSerializer.Serialize(trace)}";
+                                    log?.Invoke(message);
+                                    ReviewTrace.Current?.Log("git", message, localId);
+                                });
+                            });
                             if (unresolvedErrors.Remove(safeName)) correctionRequested = false;
                             if (unresolvedErrors.Remove("unsupported_tool")) correctionRequested = false;
                             using var toolResult = JsonDocument.Parse(result);

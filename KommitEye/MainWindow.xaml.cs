@@ -155,6 +155,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _reportWriter.Store.RecoverInterruptedRuns();
         _configuration.InitializeProjects();
         _mail = new MailNotifications(AppPaths.DataDirectory, message => { _mailLog.Append(message); _applicationLog.Append(message); });
         ShowParameters(new ModelParameters());
@@ -1329,7 +1330,7 @@ public partial class MainWindow : Window
             LogTextView.Update(LogTextBox, journal);
             RecentJournalItems.ItemsSource = journal.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(4).ToArray();
         }
-        if (_logWindow is not null && _details.Snapshot(force) is { } details) _logWindow.SetText(details);
+        if (_logWindow is not null) _logWindow.SetText(CurrentDetailLog());
         RefreshDashboard();
     }
 
@@ -1406,11 +1407,18 @@ public partial class MainWindow : Window
         if (_logWindow is null)
         {
             _logWindow = new LogWindow { Owner = this, Title = Localization.Text("Log", "Лог") };
+            _logWindow.HistoryRequested += () => new RunHistoryWindow(_reportWriter.Store, _activeRuntime.ProjectId) { Owner = this }.Show();
+            _logWindow.LegacyRequested += () =>
+            {
+                var legacy = new LogWindow(false) { Owner = this, Title = Localization.Text("Legacy shared log", "Старый общий лог") };
+                legacy.SetText(_details.Snapshot(true) ?? ""); legacy.Show();
+            };
             _logWindow.ClearRequested += () =>
             {
                 try
                 {
                     _details.Clear();
+                    _reportWriter.Store.ClearRunDetails(_activeRuntime.ProjectId);
                     _logWindow?.SetText(_details.Snapshot(true)!);
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -1420,9 +1428,15 @@ public partial class MainWindow : Window
             };
             _logWindow.Closed += (_, _) => _logWindow = null;
         }
-        _logWindow.SetText(_details.Snapshot(true)!);
+        _logWindow.SetText(CurrentDetailLog());
         _logWindow.Show();
         _logWindow.Activate();
+    }
+
+    private string CurrentDetailLog()
+    {
+        var tail = _reportWriter.Store.DetailTail(_activeRuntime.ProjectId);
+        return tail.Length > 0 ? tail : _details.Snapshot(true) ?? "";
     }
 
     private void AppendProgress(ProjectRuntime runtime, ReviewProgress progress)

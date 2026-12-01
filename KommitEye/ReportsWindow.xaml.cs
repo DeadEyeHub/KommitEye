@@ -24,8 +24,10 @@ public partial class ReportsWindow : Window
         _reports = reports;
         InitializeComponent();
         Title = Heading.Text = Localization.Text("Reports", "Отчёты");
-        Description.Text = Localization.Text("One entry per commit. Search SHA, author, subject, branch or report text.",
-            "Одна запись на коммит. Поиск по SHA, автору, теме, ветке и тексту отчёта.");
+        Description.Text = Localization.Text("Current reviews and archived versions. Search SHA, run ID, author or report text.",
+            "Текущие ревью и архивные версии. Поиск по SHA, ID запуска, автору и тексту отчёта.");
+        ArchivesBox.Content = Localization.Text("Include archive", "Показать архив");
+        VersionColumn.Header = Localization.Text("Version", "Версия");
         SearchLabel.Content = Localization.Text("Search reports", "Поиск по отчётам");
         GroupLabel.Content = Localization.Text("Repository / branch", "Репозиторий / ветка");
         SortLabel.Content = Localization.Text("Sort by", "Сортировка");
@@ -92,13 +94,14 @@ public partial class ReportsWindow : Window
         var group = GroupBox.SelectedValue as string;
         var outcome = OutcomeBox.SelectedValue as string;
         var offset = _offset;
+        var archives = ArchivesBox.IsChecked == true;
         Status.Text = Localization.Text("Loading reports…", "Загрузка отчётов…");
         PreviousButton.IsEnabled = NextButton.IsEnabled = false;
         Entries.ItemsSource = null;
         try
         {
             var data = await Task.Run(() => (_reports.Browse(query, sort, descending, offset, PageSize,
-                string.IsNullOrEmpty(group) ? null : group, outcome), _reports.List()));
+                string.IsNullOrEmpty(group) ? null : group, outcome, archives), _reports.List()));
             if (_closed || generation != _generation) return;
             _ready = false;
             try
@@ -139,6 +142,7 @@ public partial class ReportsWindow : Window
         PreviewTitle.Text = Localization.Text("Select a review to read it", "Выберите проверку для просмотра");
         if (Entries.SelectedItem is not ReviewReportEntry entry) return;
         PreviewTitle.Text = entry.ShortSha + " · " + entry.ReportName +
+            (entry.Migrated ? Localization.Text(" · Imported from previous storage", " · Перенесено из прежнего хранилища") : "") +
             (entry.Legacy ? Localization.Text(" · Imported (saved date is the original file date)", " · Импортирован (дата сохранения — дата исходного файла)") : "");
         BranchButton.IsEnabled = true;
         try

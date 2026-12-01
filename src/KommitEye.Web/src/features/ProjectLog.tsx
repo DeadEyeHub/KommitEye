@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { RunHistory, ModelPerformance } from "./RunHistory";
 import { api } from "../api";
 import { Action, Modal, t } from "../ui";
 
@@ -17,16 +18,20 @@ export function ProjectLog({
     [follow, setFollow] = useState(true),
     [query, setQuery] = useState(""),
     [confirm, setConfirm] = useState(false);
+  const [panel, setPanel] = useState("log");
+  const [legacy, setLegacy] = useState(false);
   const pre = useRef<HTMLPreElement>(null);
   useEffect(() => {
+    if (panel !== "log") return;
     let active = true;
     setText("");
     setError("");
     setConfirm(false);
+    setFollow(true);
     const load = async () => {
       try {
         const value = await api<string>(
-          `/projects/${id}/log?details=${details}`,
+          `/projects/${id}/log?details=${details}&legacy=${legacy}`,
         );
         if (active) {
           setText(value);
@@ -42,7 +47,7 @@ export function ProjectLog({
       active = false;
       clearInterval(timer);
     };
-  }, [id, details]);
+  }, [id, details, panel, legacy]);
   useEffect(() => {
     if (follow && pre.current) pre.current.scrollTop = pre.current.scrollHeight;
   }, [text, follow]);
@@ -60,12 +65,19 @@ export function ProjectLog({
         <h2 id="log-title">
           {t("Логи", "Logs")} · {name}
         </h2>
+        <div className="buttons" aria-label={t("Разделы журнала", "Log sections")}>
+          {[["log", t("Журнал", "Journal")], ["runs", t("История ревью", "Review history")], ["stats", t("Статистика моделей", "Model performance")]].map(([key, label]) => <button key={key} aria-pressed={panel === key} onClick={() => setPanel(key)}>{label}</button>)}
+          {panel !== "log" && <button onClick={close}>{t("Закрыть", "Close")}</button>}
+        </div>
+        {panel === "runs" && <RunHistory project={id} />}
+        {panel === "stats" && <ModelPerformance project={id} />}
+        {panel === "log" && <>
         <div className="buttons">
           <label className="field">
             <span>{t("Тип лога", "Log type")}</span>
             <select
-              value={String(details)}
-              onChange={(e) => setDetails(e.target.value === "true")}
+              value={legacy ? "legacy" : String(details)}
+              onChange={(e) => { setDetails(e.target.value !== "false"); setLegacy(e.target.value === "legacy"); }}
             >
               <option value="true">
                 {t("Подробный лог модели и Git", "Detailed model and Git log")}
@@ -73,6 +85,7 @@ export function ProjectLog({
               <option value="false">
                 {t("Журнал проверок", "Review journal")}
               </option>
+              <option value="legacy">{t("Старые общие логи / Git вне ревью", "Legacy shared logs / Git outside reviews")}</option>
             </select>
           </label>
           <label className="check">
@@ -85,6 +98,7 @@ export function ProjectLog({
           </label>
           <button onClick={close}>{t("Закрыть", "Close")}</button>
         </div>
+        <button onClick={() => { setFollow(true); if (pre.current) pre.current.scrollTop = pre.current.scrollHeight; }}>{t("К последним", "Latest entries")}</button>
         <input
           aria-label={t("Поиск в логе", "Search log")}
           placeholder={t("Фильтр строк…", "Filter lines…")}
@@ -96,7 +110,7 @@ export function ProjectLog({
             {error}
           </p>
         )}
-        <pre ref={pre} className="log" tabIndex={0}>
+        <pre ref={pre} className="log" tabIndex={0} onScroll={e => { const el = e.currentTarget; setFollow(el.scrollTop + el.clientHeight >= el.scrollHeight - 8); }}>
           {visible && !details ? visible.split(/(Failure diagnostics #\d+)(?= saved:)/g).map((part, i) =>
             i % 2 ? <a key={i} href={`?diagnostic=${part.split("#")[1]}`} target="_blank" rel="noreferrer">{part}</a> : part
           ) : visible ||
@@ -133,8 +147,8 @@ export function ProjectLog({
           <div role="alert">
             <p>
               {t(
-                "Удалить выбранный лог и его архив? Отчёты, другой тип лога и счётчики токенов сохранятся.",
-                "Delete the selected log and its archive? Reports, the other log type and token counters will be kept.",
+                "Удалить выбранный лог и его архив? Активные запуски, отчёты и статистика сохранятся.",
+                "Delete the selected log and its archive? Active runs, reports and statistics will be kept.",
               )}
             </p>
             <div className="buttons">
@@ -156,6 +170,7 @@ export function ProjectLog({
             </div>
           </div>
         )}
+        </>}
       </div>
     </Modal>
   );

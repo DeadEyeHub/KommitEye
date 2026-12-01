@@ -47,8 +47,8 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             Changed?.Invoke(new(project.ProjectId, "status", "", DateTimeOffset.UtcNow));
         }
         runner.Log += message => { runtime.Journal.Append(message); Changed?.Invoke(new(project.ProjectId, "log", message, DateTimeOffset.UtcNow)); };
-        runner.ModelLog += runtime.Details.Append;
-        git.Diagnostic += runtime.Details.Append;
+        runner.ModelLog += message => { if (ReviewTrace.Current is null) runtime.Details.Append(message); };
+        git.Diagnostic += message => { if (ReviewTrace.Current is null) runtime.Details.Append(message); };
         runner.StatusChanged += status => Update(s => s with { Status = status });
         runner.CommitChanged += sha => Update(s => s with { Commit = sha });
         runner.RemainingChanged += count => Update(s => s with { Remaining = count });
@@ -284,12 +284,15 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         }
         finally { _commands.Release(); }
     }
-    public string Log(string id, bool details)
+    public string Log(string id, bool details, bool legacy = false)
     {
         lock (_stateGate)
         {
             var runtime = _runtimes.GetValueOrDefault(id) ?? throw new KeyNotFoundException();
-            return (details ? runtime.Details : runtime.Journal).Snapshot(true) ?? "";
+            if (!details) return runtime.Journal.Snapshot(true) ?? "";
+            if (legacy) return runtime.Details.Snapshot(true) ?? "";
+            var tail = _reports.Store.DetailTail(id);
+            return tail.Length > 0 ? tail : runtime.Details.Snapshot(true) ?? "";
         }
     }
     public void ClearLog(string id, bool details)
@@ -298,6 +301,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         {
             var runtime = _runtimes.GetValueOrDefault(id) ?? throw new KeyNotFoundException();
             (details ? runtime.Details : runtime.Journal).Clear();
+            if (details) _reports.Store.ClearRunDetails(id);
         }
         Changed?.Invoke(new(id, "log-cleared", "", DateTimeOffset.UtcNow));
     }

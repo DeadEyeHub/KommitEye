@@ -66,6 +66,7 @@ public partial class MainWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
             Background = (System.Windows.Media.Brush)FindResource("SurfaceBrush"), Icon = Icon };
         _settingsWindow = window;
+        if (section == "journal") window.Loaded += (_, _) => LogTextBox.Dispatcher.BeginInvoke(() => LogTextBox.ScrollToEnd(), System.Windows.Threading.DispatcherPriority.Loaded);
         var layout = new Grid { Background = (System.Windows.Media.Brush)FindResource("SurfaceBrush") };
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

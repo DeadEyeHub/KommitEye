@@ -4,9 +4,10 @@ namespace KommitEye.Services;
 
 public sealed record ReviewReportEntry(long Id, string ReportName, string Repository, string Branch,
     string Sha, string Subject, string Author, DateTimeOffset? CommitDate, DateTimeOffset SavedAt,
-    bool Legacy, string Outcome)
+    bool Legacy, string Outcome, long? RunId = null, bool Archived = false, bool Migrated = false)
 {
     public string ShortSha => Sha[..Math.Min(8, Sha.Length)];
+    public string VersionLabel => Archived ? Localization.Text("Archive", "Архив") : Localization.Text("Current", "Текущий");
     public string OutcomeLabel => Outcome switch
     {
         "bug" => Localization.Text("Bug", "Баг"),
@@ -49,7 +50,7 @@ public sealed partial class ReportStore
     }
 
     public ReviewReportPage Browse(string? query = null, string sort = "saved", bool descending = true,
-        int offset = 0, int limit = 50, string? reportName = null, string? outcome = null)
+        int offset = 0, int limit = 50, string? reportName = null, string? outcome = null, bool includeArchived = false)
     {
         query = query?.Trim() ?? "";
         if (query.Length > 500) throw new ArgumentException("Search is limited to 500 characters.");
@@ -86,7 +87,8 @@ public sealed partial class ReportStore
                     COALESCE(r.author,legacy_field(r.markdown,'author'),'') AS author,
                     report_date(COALESCE(r.commit_date,legacy_field(r.markdown,'date'))) AS commit_date,
                     COALESCE(r.reviewed_at,g.modified) AS saved_at,
-                    r.reviewed_at IS NULL AS legacy,r.markdown,r.author_email,
+                    r.reviewed_at IS NULL AS legacy,r.markdown,r.author_email,r.run_id,r.archived,
+                    COALESCE((SELECT legacy FROM review_runs WHERE id=r.run_id),0) AS migrated,
                     CASE
                         WHEN r.reviewed_at IS NULL THEN legacy_outcome(r.markdown)
                         WHEN substr(r.failure,1,14)='[budget-skip] ' THEN 'skipped'
@@ -97,31 +99,32 @@ public sealed partial class ReportStore
                         WHEN r.unstructured_response IS NOT NULL OR EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'unknown'
                         ELSE 'clean'
                     END AS outcome
-                FROM reviews r JOIN report_groups g ON g.id=r.group_id WHERE g.archived=0
+                FROM reviews r JOIN report_groups g ON g.id=r.group_id WHERE g.archived=0 AND ($archives=1 OR r.archived=0)
             ), matches AS (
                 SELECT * FROM entries WHERE ($name IS NULL OR name=$name)
                     AND ($outcome IS NULL OR $outcome='' OR outcome=$outcome) AND
                     ($query='' OR report_contains(commit_sha,$query) OR report_contains(subject,$query)
                     OR report_contains(author,$query) OR report_contains(author_email,$query)
                     OR report_contains(repository,$query) OR report_contains(name,$query)
-                    OR report_contains(branch,$query) OR report_contains(markdown,$query))
+                    OR report_contains(branch,$query) OR report_contains(markdown,$query) OR CAST(run_id AS TEXT)=$query)
             )
             """;
         using var transaction = db.BeginTransaction(deferred: true);
         using var count = Command(db, transaction, source + "SELECT COUNT(*) FROM matches",
-            ("$query", query), ("$name", reportName), ("$outcome", outcome));
+            ("$query", query), ("$name", reportName), ("$outcome", outcome), ("$archives", includeArchived));
         var total = (long)count.ExecuteScalar()!;
         using var command = Command(db, transaction, source + $"""
-            SELECT id,name,repository,branch,commit_sha,subject,author,commit_date,saved_at,legacy,outcome FROM matches
+            SELECT id,name,repository,branch,commit_sha,subject,author,commit_date,saved_at,legacy,outcome,run_id,archived,migrated FROM matches
             ORDER BY ({order}) IS NULL, {order} {(descending ? "DESC" : "ASC")},id {(descending ? "DESC" : "ASC")}
             LIMIT $limit OFFSET $offset
-            """, ("$query", query), ("$name", reportName), ("$outcome", outcome), ("$limit", limit), ("$offset", offset));
+            """, ("$query", query), ("$name", reportName), ("$outcome", outcome), ("$limit", limit), ("$offset", offset), ("$archives", includeArchived));
         var items = new List<ReviewReportEntry>();
         using (var rows = command.ExecuteReader())
             while (rows.Read()) items.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2),
                 rows.GetString(3), rows.GetString(4), rows.GetString(5), rows.GetString(6),
                 rows.IsDBNull(7) ? null : DateTimeOffset.Parse(rows.GetString(7), CultureInfo.InvariantCulture),
-                DateTimeOffset.Parse(rows.GetString(8), CultureInfo.InvariantCulture), rows.GetBoolean(9), rows.GetString(10)));
+                DateTimeOffset.Parse(rows.GetString(8), CultureInfo.InvariantCulture), rows.GetBoolean(9), rows.GetString(10),
+                rows.IsDBNull(11) ? null : rows.GetInt64(11), rows.GetBoolean(12), rows.GetBoolean(13)));
         transaction.Commit();
         return new(items, total, offset, limit);
     }

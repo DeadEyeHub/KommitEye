@@ -35,6 +35,7 @@
             </StackPanel>
             <Button Grid.Column="4" x:Name="RefreshButton" VerticalAlignment="Bottom" Click="Refresh_Click"/>
             <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,12,0,0">
+                <CheckBox x:Name="ArchivesBox" VerticalAlignment="Center" Margin="0,0,16,0" Checked="FiltersChanged" Unchecked="FiltersChanged"/>
                 <Label x:Name="OutcomeLabel" Target="{Binding ElementName=OutcomeBox}" VerticalAlignment="Center" Padding="0,0,12,0"/>
                 <ComboBox x:Name="OutcomeBox" MinWidth="190" MinHeight="36" DisplayMemberPath="Label" SelectedValuePath="Value" SelectionChanged="FiltersChanged"/>
             </StackPanel>
@@ -46,6 +47,8 @@
                   GridLinesVisibility="Horizontal" RowHeaderWidth="0" HeadersVisibility="Column"
                   BorderBrush="{StaticResource LineBrush}" Background="White" RowHeight="34">
             <DataGrid.Columns>
+                <DataGridTextColumn Header="Run ID" Binding="{Binding RunId}" Width="80"/>
+                <DataGridTextColumn x:Name="VersionColumn" Binding="{Binding VersionLabel}" Width="90"/>
                 <DataGridTextColumn x:Name="ShaColumn" Header="SHA" Binding="{Binding ShortSha}" Width="90"/>
                 <DataGridTextColumn x:Name="OutcomeColumn" Binding="{Binding OutcomeLabel}" Width="135"/>
                 <DataGridTextColumn x:Name="SubjectColumn" Binding="{Binding Subject}" Width="2*"/>

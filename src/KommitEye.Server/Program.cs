@@ -97,6 +97,7 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<OAuthOperations>().Cre
 builder.Services.AddSingleton<ProjectCoordinator>();
 builder.Services.AddSingleton<SettingsApi>();
 await using var app = builder.Build();
+app.Services.GetRequiredService<ReportStore>().RecoverInterruptedRuns();
 app.Use(async (context, next) =>
 {
     context.Response.Headers.XContentTypeOptions = "nosniff";
@@ -179,14 +180,26 @@ api.MapGet("/projects/{id}/start-info", async (string id, ProjectCoordinator coo
 api.MapPost("/projects/{id}/reviews", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
     Results.Accepted(value: await coordinator.StartAsync(id, request.Sha ?? throw new ArgumentException("SHA required."), request.RequestKey)));
 api.MapPost("/projects/{id}/stop", async (string id, ProjectCoordinator coordinator) => { await coordinator.StopAsync(id); return Results.Ok(); });
-api.MapGet("/projects/{id}/log", (string id, bool? details, ProjectCoordinator coordinator) => Results.Text(coordinator.Log(id, details == true)));
+api.MapGet("/projects/{id}/log", (string id, bool? details, bool? legacy, ProjectCoordinator coordinator) => Results.Text(coordinator.Log(id, details == true, legacy == true)));
 api.MapPost("/projects/{id}/log/clear", (string id, bool? details, ProjectCoordinator coordinator) => { coordinator.ClearLog(id, details == true); return Results.Ok(); });
 api.MapGet("/jobs", (JobStore jobs) => jobs.List().Take(200));
 api.MapGet("/jobs/{id}", (string id, JobStore jobs) => jobs.List().FirstOrDefault(j => j.Id == id) is { } job ? Results.Ok(job) : Results.NotFound());
 api.MapGet("/reports", (ReportWriter reports) => reports.List());
-api.MapGet("/report-entries", (string? q, string? sort, bool? descending, int? offset, int? limit, string? report, string? outcome, ReportWriter reports) =>
+api.MapGet("/review-runs", (string? project, long? before, ReportStore store) => store.Runs(project, before));
+api.MapGet("/review-runs/{id:long}/logs", (long id, long? after, string? call, ReportStore store) => store.RunLogs(id, after ?? 0, call));
+api.MapGet("/review-runs/{id:long}/log", (long id, string? call, bool? download, bool? tail, ReportStore store) =>
+    download == true ? Results.File(System.Text.Encoding.UTF8.GetBytes(store.RunLogText(id, call)), "text/plain; charset=utf-8", $"run-{id}.log")
+        : Results.Text(tail == true ? store.DetailTail(null, id) : store.RunLogText(id, call)));
+api.MapGet("/tool-calls/{id}", (string id, ReportStore store) => store.ToolCall(id) is { } call ? Results.Ok(call) : Results.NotFound(new { error = "Call not found or details expired / Вызов не найден или подробности удалены по сроку хранения." }));
+api.MapGet("/model-performance", (string? project, string? from, string? to, bool? paired, string? modelA, string? modelB, ReportStore store) =>
 {
-    try { return Results.Ok(reports.Browse(q, sort ?? "saved", descending ?? true, offset ?? 0, limit ?? 50, report, outcome)); }
+    try { return Results.Ok(store.Performance(project, from, to, paired == true, modelA, modelB)); }
+    catch (FormatException error) { return Results.BadRequest(new { error = error.Message }); }
+    catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
+});
+api.MapGet("/report-entries", (string? q, string? sort, bool? descending, int? offset, int? limit, string? report, string? outcome, bool? archives, ReportWriter reports) =>
+{
+    try { return Results.Ok(reports.Browse(q, sort ?? "saved", descending ?? true, offset ?? 0, limit ?? 50, report, outcome, archives == true)); }
     catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
 });
 api.MapGet("/report-entries/{id:long}", (long id, string? format, bool? download, ReportWriter reports) =>

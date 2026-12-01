@@ -83,6 +83,10 @@ public sealed class ReviewRunner
         Log += message => _failureDiagnostics.Append("journal", message);
         ModelLog += message => _failureDiagnostics.Append("model", message);
         _git.Diagnostic += message => _failureDiagnostics.Append("git", message);
+        Log += message => ReviewTrace.Current?.Log("journal", message);
+        ModelLog += message => ReviewTrace.Current?.Log("model", message);
+        _git.Diagnostic += message => ReviewTrace.Current?.Log("git", message);
+        UsageReceived += item => ReviewTrace.Current?.Usage(item.Usage);
     }
 
     public bool Start(AppSettings settings, ModelProfile profile)
@@ -228,12 +232,17 @@ public sealed class ReviewRunner
     private async Task RunMonitoredAsync(AppSettings settings, ModelProfile profile, CancellationToken token)
     {
         try { await RunLoopAsync(settings, profile, token); }
-        finally { Publish(OperationalEvent, ("Project stopped", _stopReason ?? (token.IsCancellationRequested ? "Monitoring stopped by user or application shutdown." : "Monitoring stopped after errors. See the project journal."))); }
+        finally
+        {
+            Publish(Log, Localization.Text("Project stopped.", "Проект остановлен."));
+            Publish(OperationalEvent, ("Project stopped", _stopReason ?? (token.IsCancellationRequested ? "Monitoring stopped by user or application shutdown." : "Monitoring stopped after errors. See the project journal.")));
+        }
     }
 
     private async Task RunLoopAsync(AppSettings settings, ModelProfile profile, CancellationToken cancellationToken)
     {
-        Log?.Invoke(Localization.Text("Review started.", "Проверка запущена."));
+        Log?.Invoke(Localization.Format("Project started / Review started | branch={0} | model={1} | monitoring",
+            "Проект запущен / Проверка запущена | ветка={0} | модель={1} | мониторинг", settings.BranchRef, profile.Model));
         while (!cancellationToken.IsCancellationRequested)
         {
             Task configurationChanged;
@@ -474,6 +483,23 @@ public sealed class ReviewRunner
         };
 
     private async Task<ReviewResult> AnalyzeAndReportAsync(
+        string repositoryPath, string repositoryIdentity, string branch, string sha, ModelProfile profile,
+        bool manualReview, PacketCheckpoint checkpoint, CancellationToken cancellationToken)
+    {
+        using var trace = new ReviewTrace(_reportWriter.Store, _diagnosticSettings?.ProjectId ?? repositoryIdentity,
+            repositoryIdentity, branch, sha, profile, message => Publish(Log, message));
+        try
+        {
+            var result = await AnalyzeAndReportCoreAsync(repositoryPath, repositoryIdentity, branch, sha, profile, manualReview, checkpoint, cancellationToken);
+            trace.Finish(result.BudgetSkipped ? "skipped" : result.Failure is not null || result.UnstructuredResponse is not null ? "failed" : "completed", result, result.Failure);
+            return result;
+        }
+        catch (ModelSchedulePauseException error) { trace.Finish("paused", error: error.Message); throw; }
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested) { trace.Finish("canceled", error: error.Message); throw; }
+        catch (Exception error) { trace.Finish("failed", error: error.Message); throw; }
+    }
+
+    private async Task<ReviewResult> AnalyzeAndReportCoreAsync(
         string repositoryPath,
         string repositoryIdentity,
         string branch,
@@ -642,6 +668,7 @@ public sealed class ReviewRunner
 
     private void Emit(ReviewStage stage, ModelProfile profile, string sha, string detail = "")
     {
+        ReviewTrace.Current?.Log("stage", $"{stage} | {sha} | {detail}");
         _failureDiagnostics.Append("stage", $"{stage} | {sha} | {detail}");
         Publish(Progress, new ReviewProgress(stage, profile.Model, sha, detail));
         if (stage is ReviewStage.Failed or ReviewStage.ModelUnavailable)

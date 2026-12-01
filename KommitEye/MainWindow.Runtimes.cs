@@ -15,6 +15,7 @@ public partial class MainWindow
         public required PersistentLog Journal { get; init; }
         public required PersistentLog DetailsLog { get; init; }
         public string Label = "";
+        public string ProjectId = "";
         public string DisplayName = "";
         public string Identity = "";
         public string WorkTree = "";
@@ -46,6 +47,7 @@ public partial class MainWindow
             throw new InvalidDataException("Invalid project log ID.");
         var logDirectory = Path.Combine(AppPaths.DataDirectory, "logs", projectId.ToString("N"));
         var runtime = new ProjectRuntime {
+            ProjectId = settings.ProjectId,
             Git = git,
             DisplayName = settings.DisplayName,
             Journal = new PersistentLog(Path.Combine(logDirectory, "journal.log")),
@@ -57,8 +59,8 @@ public partial class MainWindow
         };
         var runner = runtime.Runner;
         runner.Log += message => runtime.Journal.Append($"[{runtime.Label}] {message}");
-        runner.ModelLog += message => runtime.DetailsLog.Append($"[{runtime.Label}] {message}");
-        git.Diagnostic += message => runtime.DetailsLog.Append($"[{runtime.Label}] {message}");
+        runner.ModelLog += message => { if (ReviewTrace.Current is null) runtime.DetailsLog.Append($"[{runtime.Label}] {message}"); };
+        git.Diagnostic += message => { if (ReviewTrace.Current is null) runtime.DetailsLog.Append($"[{runtime.Label}] {message}"); };
         git.TransferProgress += message => {
             runtime.Journal.Append($"[{runtime.Label}] Git fetch | {message}");
             Dispatch(() => runtime.Status = "Git fetch | " + message);

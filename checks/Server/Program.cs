@@ -234,6 +234,13 @@ try
     Check((long)entries["total"]! == 1 && (string)entries["items"]![0]!["sha"]! == sha,
         "commit report API searches by SHA");
     var entryId = (long)entries["items"]![0]!["id"]!;
+    var runId = (long)entries["items"]![0]!["runId"]!;
+    var runPage = (await Get("review-runs?project=" + project.ProjectId)).AsArray();
+    Check(runPage.Any(r => (long)r!["id"]! == runId && (string)r["status"]! == "completed"), "report and terminal run share a persisted run ID");
+    Check((await http.GetStringAsync($"review-runs/{runId}/log")).Contains($"run={runId}"), "full run log is available independently of the visible tail");
+    Check((await Get("model-performance?project=" + project.ProjectId)).AsArray().Count == 1, "model performance API includes completed project reviews");
+    Check((await http.GetAsync("model-performance?paired=true")).StatusCode == HttpStatusCode.BadRequest, "paired comparison requires two different configurations");
+    Check((await http.GetAsync("tool-calls/999999_001")).StatusCode == HttpStatusCode.NotFound, "missing or expired call returns an explicit not-found response");
     Check((string)entries["items"]![0]!["outcome"]! == "empty", "empty diff is not classified as a completed clean review");
     Check((long)(await Get("report-entries?outcome=bug"))["total"]! == 0 &&
           (long)(await Get("report-entries?outcome=empty"))["total"]! == 1,
@@ -284,7 +291,7 @@ try
     Start(); await Wait();
     await Post("login",new {password="1"});
     var journalBefore=await http.GetStringAsync($"projects/{project.ProjectId}/log");
-    Check((await http.GetStringAsync($"projects/{project.ProjectId}/log?details=true")).Contains("fixture archived log"),"detail log includes persisted rotated history");
+    Check((await http.GetStringAsync($"projects/{project.ProjectId}/log?details=true&legacy=true")).Contains("fixture archived log"),"legacy log includes persisted rotated history separately from run logs");
     await Post($"projects/{project.ProjectId}/log/clear?details=true",new {});
     Check((await http.GetStringAsync($"projects/{project.ProjectId}/log?details=true")) == "" && !File.Exists(detailPath) && !File.Exists(detailPath+".1"),"clear removes detailed log and rotated archive");
     Check(await http.GetStringAsync($"projects/{project.ProjectId}/log") == journalBefore && (await Get("reports")).AsArray().Count==1,"clearing details preserves journal and reports");

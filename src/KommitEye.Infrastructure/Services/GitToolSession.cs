@@ -206,7 +206,8 @@ public sealed partial class GitToolSession : IDisposable
     }).ToArray();
 
     public Task<string> ExecuteAsync(string name, string arguments, CancellationToken token) =>
-        ExecuteAsync(name, arguments, token, null);
+        ReviewTrace.InvokeToolAsync(name, arguments, null, callId => ExecuteAsync(name, arguments, token,
+            trace => ReviewTrace.Current?.Log("git", JsonSerializer.Serialize(trace), callId)));
 
     internal async Task<string> ExecuteAsync(
         string name,

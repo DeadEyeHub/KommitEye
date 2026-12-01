@@ -7,7 +7,7 @@ import { AuthorReviewView } from "./AuthorPortal";
 type Entry = {
   id: number; reportName: string; repository: string; branch: string; sha: string;
   shortSha: string; subject: string; author: string; commitDate: string | null;
-  savedAt: string; legacy: boolean; outcome: string;
+  savedAt: string; legacy: boolean; outcome: string; runId: number | null; archived: boolean; migrated: boolean;
 };
 type Page = { items: Entry[]; total: number; offset: number; limit: number };
 type Group = { name: string };
@@ -22,7 +22,8 @@ const outcomeLabel = (value: string) => ({
 export function Reports({ tick }: { tick: number }) {
   const [preview, setPreview] = useState<{ url: string; title: string } | null>(null);
   const [feedback, setFeedback] = useState<number | null>(() => { const id = Number(new URLSearchParams(location.search).get("review")); return Number.isSafeInteger(id) && id > 0 ? id : null; });
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(new URLSearchParams(location.search).get("run") ?? "");
+  const [archives, setArchives] = useState(new URLSearchParams(location.search).has("run"));
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("saved");
   const [descending, setDescending] = useState(true);
@@ -42,6 +43,7 @@ export function Reports({ tick }: { tick: number }) {
     let current = true;
     setLoading(true); setError("");
     const parameters = new URLSearchParams({ q: search, sort, descending: String(descending), offset: String(offset), limit: String(pageSize) });
+    parameters.set("archives", String(archives));
     if (report) parameters.set("report", report);
     if (outcome) parameters.set("outcome", outcome);
     Promise.all([api<Page>("/report-entries?" + parameters), api<Group[]>("/reports")])
@@ -55,13 +57,14 @@ export function Reports({ tick }: { tick: number }) {
       .catch(e => { if (current) setError(e.message); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [tick, search, sort, descending, offset, report, outcome, refresh]);
+  }, [tick, search, sort, descending, offset, report, outcome, refresh, archives]);
   const changeSort = (value: string) => { setSort(value); setOffset(0); };
   const branchUrl = "/api/v1/reports/" + encodeURIComponent(report);
   return <>
     {preview && <ReportPreview key={preview.url} {...preview} close={() => setPreview(null)} />}
     {feedback && <section className="panel"><div className="section-heading"><h2>{t("Ответы автора", "Author responses")}</h2><button onClick={() => { setFeedback(null); history.replaceState(null, "", "/"); }}>{t("Закрыть", "Close")}</button></div><AuthorReviewView id={feedback} admin /></section>}
-    <Heading title={t("Отчёты", "Reports")} description={t("Одна запись на коммит. Найдите проверку по автору, SHA или тексту замечания.", "One entry per commit. Find a review by author, SHA or finding text.")} />
+    <Heading title={t("Отчёты", "Reports")} description={t("Текущие ревью и архивные версии. Поиск по автору, SHA, ID запуска или тексту замечания.", "Current reviews and archived versions. Search author, SHA, run ID or finding text.")} />
+    <label className="check"><input type="checkbox" checked={archives} onChange={e => { setArchives(e.target.checked); setOffset(0); }} />{t("Показать архивные версии", "Include archived versions")}</label>
     <div className="report-controls">
       <label className="report-search">{t("Поиск по отчётам", "Search reports")}
         <input type="search" value={query} maxLength={500} placeholder={t("SHA, автор, тема, ветка или текст…", "SHA, author, subject, branch or text…")} onChange={e => setQuery(e.target.value)} />
@@ -121,7 +124,7 @@ export function Reports({ tick }: { tick: number }) {
             <time dateTime={entry.savedAt} title={entry.legacy ? t("Дата изменения исходного файла", "Original file modified date") : t("Дата сохранения проверки", "Review saved date")}>{new Date(entry.savedAt).toLocaleString()}</time>
           </div>
           <p className="review-location" title={entry.repository}>{entry.repository}</p>
-          <p className="review-meta">{entry.branch || t("Ветка неизвестна", "Unknown branch")} · {entry.author || t("Автор неизвестен", "Unknown author")}{entry.commitDate && <> · {t("Коммит: ", "Commit: ")}{new Date(entry.commitDate).toLocaleString()}</>}{entry.legacy && <> · {t("Импортирован", "Imported")}</>}</p>
+          <p className="review-meta">{entry.branch || t("Ветка неизвестна", "Unknown branch")} · {entry.author || t("Автор неизвестен", "Unknown author")}{entry.commitDate && <> · {t("Коммит: ", "Commit: ")}{new Date(entry.commitDate).toLocaleString()}</>}{entry.runId && <> · run={entry.runId}</>}{entry.archived && <strong> · {t("Архив", "Archive")}</strong>}{(entry.legacy || entry.migrated) && <> · {t("Перенесено из прежнего хранилища", "Imported from previous storage")}</>}</p>
           <div className="report-downloads">
             <a href={url + "?format=html"} onClick={e => { e.preventDefault(); setPreview({ url, title: entry.shortSha + " " + entry.subject }); }}>{t("Открыть проверку", "Open review")}</a>
             <a href={url + "?download=true"}>{t("Скачать Markdown", "Download Markdown")}</a>

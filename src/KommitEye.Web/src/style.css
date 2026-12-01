@@ -10,6 +10,17 @@
   line-height: 1.5;
   color-scheme: light;
 }
+.performance-table { overflow-x: auto; margin: 20px 0; max-width: 100%; }
+.performance-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.performance-table th, .performance-table td { padding: 10px 12px; text-align: right; border-bottom: 1px solid #ccd6cf; white-space: nowrap; }
+.performance-table th:first-child { text-align: left; }
+.performance-table small { display: block; color: #52665f; font-weight: normal; }
+.performance-details { border-bottom: 1px solid #ccd6cf; padding: 16px 0; }
+.performance-details summary { cursor: pointer; font-weight: 600; }
+.performance-details p { overflow-wrap: anywhere; }
+.call-details { margin: 20px 0; }
+.call-details .log { max-height: 240px; }
+.project-log button[aria-pressed="true"] { background: #155c50; border-color: #155c50; color: white; }
 .report-controls {
   display: flex;
   flex-wrap: wrap;

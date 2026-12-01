@@ -104,27 +104,27 @@ using (var tools = await GitToolSession.CreateAsync(repo, largeSha, default)) {
     }
 }
 Console.WriteLine("PASS output budget");
-// Fresh databases remain v2; repair the previous experimental schema without losing records.
+// Version 4 adds run history; the previous experimental skip column is still repaired without losing records.
 var migrationDir = Path.Combine(root, "migration");
 var oldStore = new ReportStore(migrationDir);
 oldStore.Save("fixture.md", "fixture.md", repo, "main", new CommitInfo(shas[0], "Fixture", DateTimeOffset.UtcNow, "Old"), new ReviewResult(), false, "old report", default);
 using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(migrationDir, "reports.db")}")) {
     db.Open(); using var command = db.CreateCommand();
     command.CommandText = "PRAGMA user_version";
-    Check(Convert.ToInt32(command.ExecuteScalar()) == 2, "fresh database retains old schema version");
+    Check(Convert.ToInt32(command.ExecuteScalar()) == 4, "fresh database uses run-history schema version");
     command.CommandText = "ALTER TABLE reviews ADD COLUMN budget_skipped INTEGER NOT NULL DEFAULT 0; UPDATE reviews SET budget_skipped=1, failure='Budget exhausted'; PRAGMA user_version=3;"; command.ExecuteNonQuery();
 }
 var upgraded = new ReportStore(migrationDir);
 Check(upgraded.Browse(outcome: "skipped").Total == 1 && upgraded.Read("fixture.md")!.Contains("old report"), "v3 repair preserves reports and skip status");
 using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(migrationDir, "reports.db")}")) {
     db.Open(); using var command = db.CreateCommand(); command.CommandText = "PRAGMA user_version";
-    Check(Convert.ToInt32(command.ExecuteScalar()) == 2, "repaired database readable by old version gate");
+    Check(Convert.ToInt32(command.ExecuteScalar()) == 4, "repaired database uses run-history schema version");
     command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('reviews') WHERE name='budget_skipped'";
     Check(Convert.ToInt32(command.ExecuteScalar()) == 0, "no extra column");
     command.CommandText = "UPDATE reviews SET failure=NULL, markdown='old application successful review'"; command.ExecuteNonQuery();
 }
 Check(new ReportStore(migrationDir).Browse(outcome: "clean").Total == 1, "old application overwrite clears skipped status");
-Console.WriteLine("PASS reports v2 migration");
+Console.WriteLine("PASS reports v4 migration");
 var mailDir = Path.Combine(root, "mail");
 await using (var mail = new MailNotifications(mailDir, _ => {}, startWorker: false)) {
     var notice = new CommitReviewed(repo, "main", shas[0], 0, false, false, false, "Skipped — incomplete", repo, Failed: true, BudgetSkipped: true);

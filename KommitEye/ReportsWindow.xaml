@@ -45,13 +45,17 @@
                   CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
                   SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="EntrySelected"
                   GridLinesVisibility="Horizontal" RowHeaderWidth="0" HeadersVisibility="Column"
-                  BorderBrush="{StaticResource LineBrush}" Background="White" RowHeight="34">
+                  BorderBrush="{StaticResource LineBrush}" Background="White" MinRowHeight="34">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Run ID" Binding="{Binding RunId}" Width="80"/>
                 <DataGridTextColumn x:Name="VersionColumn" Binding="{Binding VersionLabel}" Width="90"/>
                 <DataGridTextColumn x:Name="ShaColumn" Header="SHA" Binding="{Binding ShortSha}" Width="90"/>
                 <DataGridTextColumn x:Name="OutcomeColumn" Binding="{Binding OutcomeLabel}" Width="135"/>
-                <DataGridTextColumn x:Name="SubjectColumn" Binding="{Binding Subject}" Width="2*"/>
+                <DataGridTemplateColumn x:Name="SubjectColumn" Width="2*" MinWidth="160">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                        <TextBlock Text="{Binding Subject}" TextWrapping="Wrap" Margin="4" ToolTip="{Binding Message}"/>
+                    </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn x:Name="AuthorColumn" Binding="{Binding Author}" Width="*"/>
                 <DataGridTextColumn x:Name="BranchColumn" Binding="{Binding Branch}" Width="*"/>
                 <DataGridTextColumn x:Name="DateColumn" Binding="{Binding SavedAt, StringFormat={}{0:g}}" Width="145"/>

@@ -219,10 +219,12 @@ export function Action({
   children,
   onClick,
   danger = false,
+  disabled = false,
 }: {
   children: ReactNode;
   onClick: () => Promise<unknown>;
   danger?: boolean;
+  disabled?: boolean;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -230,7 +232,7 @@ export function Action({
     <span className="action">
       <button
         className={danger ? "danger" : ""}
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={async () => {
           setBusy(true);
           setError("");

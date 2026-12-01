@@ -12,6 +12,7 @@ public static class ReportRenderer
         text.AppendLine($"<!-- commit:{commit.Sha} -->")
             .AppendLine($"## `{commit.Sha[..Math.Min(8, commit.Sha.Length)]}` - {Escape(commit.Subject)}{ManualLabel(manualReview)}")
             .AppendLine()
+            .AppendLine($"- SHA: `{commit.Sha}`")
             .AppendLine(Localization.Format("- Branch: {0}", "- Ветка: {0}", Escape(branch)))
             .AppendLine(Localization.Format("- Author: {0}", "- Автор: {0}", Escape(commit.Author)))
             .AppendLine(Localization.Format(
@@ -20,6 +21,20 @@ public static class ReportRenderer
                 commit.Date))
             .AppendLine(Localization.Format("- Result: {0}", "- Результат: {0}", DescribeResult(result)))
             .AppendLine();
+
+        if (commit.Size is { } size)
+            text.AppendLine(Localization.Format("- Commit size: {0} files; +{1} / -{2} lines; binary files: {3}",
+                "- Размер коммита: файлов — {0}; строк +{1} / -{2}; бинарных файлов — {3}",
+                size.Files, size.AddedLines, size.DeletedLines, size.BinaryFiles)).AppendLine();
+        else text.AppendLine(Localization.Text("- Commit size: not recorded", "- Размер коммита: не сохранён")).AppendLine();
+
+        if (!string.IsNullOrEmpty(commit.Message) && commit.Message != commit.Subject)
+        {
+            text.AppendLine(Localization.Text("### Full commit message", "### Полное описание коммита")).AppendLine();
+            // Indented code preserves arbitrary commit text, including Markdown fences and HTML.
+            foreach (var line in commit.Message.Replace("\r\n", "\n").Split('\n')) text.Append("    ").AppendLine(line);
+            text.AppendLine();
+        }
 
         if (result.AnalysisDuration is { } duration)
         {

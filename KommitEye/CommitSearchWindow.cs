@@ -34,8 +34,8 @@ public sealed class CommitSearchWindow : Window
         var panel = new DockPanel { Margin = new Thickness(16) };
         Content = panel;
         var label = new TextBlock { Text = Localization.Text(
-            "Search loaded commits by SHA or description. Load more to search older history, or enter a SHA directly.",
-            "Поиск загруженных коммитов по хешу или описанию. Загрузите ещё для поиска в старой истории или введите SHA напрямую."), TextWrapping = TextWrapping.Wrap };
+            "Type part of a SHA, title or description to search the latest 500 commits. Load more to search older history.",
+            "Введите часть SHA, названия или описания для поиска среди последних 500 коммитов. Загрузите ещё для поиска в старой истории."), TextWrapping = TextWrapping.Wrap };
         DockPanel.SetDock(label, Dock.Top); panel.Children.Add(label);
         DockPanel.SetDock(_query, Dock.Top); panel.Children.Add(_query);
         var select = new Button { Content = Localization.Text("Select", "Выбрать"), Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
@@ -45,7 +45,11 @@ public sealed class CommitSearchWindow : Window
         actions.Children.Add(select);
         DockPanel.SetDock(_status, Dock.Bottom); panel.Children.Add(_status);
         panel.Children.Add(_results);
-        _query.TextChanged += (_, _) => Filter();
+        _query.TextChanged += async (_, _) =>
+        {
+            Filter();
+            if (_query.Text.Trim().Length > 0 && _commits.Count < 500) await LoadMoreAsync();
+        };
         select.Click += (_, _) => SelectCommit();
         _results.MouseDoubleClick += (_, _) => { if (_results.SelectedItem is CommitChoice) SelectCommit(); };
         _results.KeyDown += (_, e) => { if (e.Key == Key.Enter) SelectCommit(); };
@@ -63,10 +67,14 @@ public sealed class CommitSearchWindow : Window
             {
                 var token = _cancellation.Token;
                 _head ??= await git.GetBranchHeadAsync(path, branch, token);
-                var page = await git.GetCommitPageAsync(path, _head, _commits.Count, PageSize + 1, token);
-                if (_closed) return;
-                _commits.AddRange(page.Take(PageSize));
-                _hasMore = page.Count > PageSize;
+                do
+                {
+                    var page = await git.GetCommitPageAsync(path, _head, _commits.Count, PageSize + 1, token);
+                    if (_closed) return;
+                    _commits.AddRange(page.Take(PageSize));
+                    _hasMore = page.Count > PageSize;
+                    Filter();
+                } while (_hasMore && _commits.Count < 500 && _query.Text.Trim().Length > 0);
             }
             catch (OperationCanceledException) when (_closed) { }
             catch (Exception error) { _loadError = error.Message; }
@@ -82,7 +90,8 @@ public sealed class CommitSearchWindow : Window
     {
         var query = _query.Text.Trim();
         var matches = _commits.Where(c => c.Sha.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            c.Subject.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+            c.Subject.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            c.Message.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
         var selected = _results.SelectedItem;
         _results.ItemsSource = matches;
         if (selected is CommitChoice choice && matches.Contains(choice)) _results.SelectedItem = choice;

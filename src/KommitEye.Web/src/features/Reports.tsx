@@ -8,6 +8,7 @@ type Entry = {
   id: number; reportName: string; repository: string; branch: string; sha: string;
   shortSha: string; subject: string; author: string; commitDate: string | null;
   savedAt: string; legacy: boolean; outcome: string; runId: number | null; archived: boolean; migrated: boolean;
+  size: { files: number; addedLines: number; deletedLines: number; binaryFiles: number } | null;
 };
 type Page = { items: Entry[]; total: number; offset: number; limit: number };
 type Group = { name: string };
@@ -125,6 +126,9 @@ export function Reports({ tick }: { tick: number }) {
           </div>
           <p className="review-location" title={entry.repository}>{entry.repository}</p>
           <p className="review-meta">{entry.branch || t("Ветка неизвестна", "Unknown branch")} · {entry.author || t("Автор неизвестен", "Unknown author")}{entry.commitDate && <> · {t("Коммит: ", "Commit: ")}{new Date(entry.commitDate).toLocaleString()}</>}{entry.runId && <> · run={entry.runId}</>}{entry.archived && <strong> · {t("Архив", "Archive")}</strong>}{(entry.legacy || entry.migrated) && <> · {t("Перенесено из прежнего хранилища", "Imported from previous storage")}</>}</p>
+          <p className="review-meta">{t("Размер коммита: ", "Commit size: ")}{entry.size
+              ? `${entry.size.files} ${t("файлов", "files")} · +${entry.size.addedLines} / −${entry.size.deletedLines} ${t("строк", "lines")} · ${t("бинарных", "binary")}: ${entry.size.binaryFiles}`
+              : t("не сохранён", "not recorded")}</p>
           <div className="report-downloads">
             <a href={url + "?format=html"} onClick={e => { e.preventDefault(); setPreview({ url, title: entry.shortSha + " " + entry.subject }); }}>{t("Открыть проверку", "Open review")}</a>
             <a href={url + "?download=true"}>{t("Скачать Markdown", "Download Markdown")}</a>

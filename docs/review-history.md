@@ -1,4 +1,31 @@
-# Review history and model performance (4.2.0)
+# Review history and model performance (4.2.1)
+
+## Commit search and report details (4.2.1)
+
+Typing in the web commit picker or desktop commit search automatically loads up
+to 500 recent commits from the selected branch. Search matches any part of the
+SHA, full subject or multiline message, ignoring case. Web input is debounced
+by 250 ms. Pages share a pinned branch head so concurrent branch updates cannot
+skip or repeat entries. Further typing uses the same cache; **Load 100 more**
+extends the searchable history. Selecting a project again or changing its branch
+resets it, so the next search starts at the latest head.
+Select a matching commit, or enter a hexadecimal SHA directly, to review it or
+set the monitoring start commit. A title is never submitted as a SHA.
+
+New reports preserve the full title, message and SHA. Commit size means changed
+files, added/deleted text lines and binary-file count, measured against the first
+parent (or the empty tree for a root commit). Renames are counted as deletion and
+addition; binary files do not contribute estimated line counts. Counts describe
+the whole commit, before review exclusions. Empty commits have zero counts.
+
+Metadata is stored per report version in `review_commit_details` and exposed as
+`message` and `size` on `/api/v1/report-entries`. An additive table is created on
+first launch; existing reviews, IDs, archives and Markdown remain unchanged.
+Old reports show “not recorded” for size (`null` in the API), rather than a
+misleading zero. Re-reviewing a commit records its details in the new version.
+
+Checks: `node checks/CommitSearch/check.mjs`, `checks/CommitPaging`,
+`checks/Reports`, `checks/Server`, and `checks/ReviewUi`.
 
 Each attempt to review a commit has a persistent `run_id` in `reports.db`.
 Monitoring a project can produce many review runs. Starting/stopping monitoring,

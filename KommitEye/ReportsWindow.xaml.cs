@@ -141,7 +141,7 @@ public partial class ReportsWindow : Window
         Preview.Document = new FlowDocument();
         PreviewTitle.Text = Localization.Text("Select a review to read it", "Выберите проверку для просмотра");
         if (Entries.SelectedItem is not ReviewReportEntry entry) return;
-        PreviewTitle.Text = entry.ShortSha + " · " + entry.ReportName +
+        PreviewTitle.Text = entry.ShortSha + " · " + entry.Subject + " · " + entry.SizeLabel + " · " + entry.ReportName +
             (entry.Migrated ? Localization.Text(" · Imported from previous storage", " · Перенесено из прежнего хранилища") : "") +
             (entry.Legacy ? Localization.Text(" · Imported (saved date is the original file date)", " · Импортирован (дата сохранения — дата исходного файла)") : "");
         BranchButton.IsEnabled = true;
@@ -166,10 +166,11 @@ public partial class ReportsWindow : Window
             if (line.StartsWith(new string((char)96, 3), StringComparison.Ordinal)) { fence = !fence; continue; }
             if (!fence && line.StartsWith("<!--", StringComparison.Ordinal)) continue;
             var heading = !fence && line.StartsWith('#') ? line.TakeWhile(c => c == '#').Count() : 0;
-            var value = heading > 0 ? line[heading..].TrimStart() : line;
-            var paragraph = new Paragraph(new Run(value)) { Margin = new Thickness(0, 0, 0, fence ? 0 : 8) };
+            var indented = !fence && line.StartsWith("    ", StringComparison.Ordinal);
+            var value = heading > 0 ? line[heading..].TrimStart() : indented ? line[4..] : line;
+            var paragraph = new Paragraph(new Run(value)) { Margin = new Thickness(0, 0, 0, fence || indented ? 0 : 8) };
             if (heading > 0) { paragraph.FontSize = heading <= 2 ? 19 : 16; paragraph.FontWeight = FontWeights.SemiBold; }
-            if (fence) paragraph.FontFamily = new System.Windows.Media.FontFamily("Consolas");
+            if (fence || indented) paragraph.FontFamily = new System.Windows.Media.FontFamily("Consolas");
             document.Blocks.Add(paragraph);
         }
         return document;

@@ -5,7 +5,11 @@ public sealed record CommitInfo(
     string Author,
     DateTimeOffset Date,
     string Subject,
-    string AuthorEmail = "");
+    string AuthorEmail = "",
+    string Message = "",
+    CommitSize? Size = null);
+
+public sealed record CommitSize(int Files, long AddedLines, long DeletedLines, int BinaryFiles);
 
 public sealed record CommitChoice(string Sha, string Subject, string Author = "", DateTimeOffset? Date = null, string Message = "")
 {

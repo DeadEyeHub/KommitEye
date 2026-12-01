@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using KommitEye.Services;
+using KommitEye.Models;
 
 var repo = Path.Combine(Path.GetTempPath(), "KommitEye-paging-" + Guid.NewGuid());
 Directory.CreateDirectory(repo);
@@ -35,6 +36,25 @@ cancellation.Cancel();
 try { await git.GetCommitPageAsync(repo, head, 0, 101, cancellation.Token); throw new Exception("Cancellation ignored"); }
 catch (OperationCanceledException) { }
 Console.WriteLine("PASS: 205 commits across three pages; no duplicates or gaps after branch moves; end of history and cancellation.");
+var info = await git.GetCommitInfoAsync(repo, head, default);
+Check(info.Subject == first[0].Subject && info.Message == first[0].Message, "review metadata preserves full title and description");
+Check(info.Size == new CommitSize(1, 1, 1, 0), "changed line counts against parent");
+var rootInfo = await git.GetCommitInfoAsync(repo, last[^1].Sha, default);
+Check(rootInfo.Size == new CommitSize(1, 1, 0, 0), "root commit compared with empty tree");
+var longTitle = "Full title " + new string('t', 20000);
+var longMessage = longTitle + "\n\nFull body with\ta tab\n```\n<script>text</script>\n";
+await Git($"commit refs/heads/stats\ncommitter Fixture <fixture@example.invalid> 1000000000 +0000\ndata {longMessage.Length}\n{longMessage}\nfrom {head}\n", "fast-import", "--quiet");
+var empty = await git.GetBranchHeadAsync(repo, "refs/heads/stats", default);
+info = await git.GetCommitInfoAsync(repo, empty, default);
+Check(info.Subject == longTitle && info.Message == longMessage.TrimEnd('\n'), "long title beyond old metadata limit and multiline body preserved");
+Check(info.Size == new CommitSize(0, 0, 0, 0), "empty commit size is zero");
+await Git($"commit refs/heads/stats\ncommitter Fixture <fixture@example.invalid> 1000000000 +0000\ndata 6\nbinary\nfrom {empty}\nM 100644 inline image.bin\ndata 4\na\0b\n\nM 100644 inline spaced name.txt\ndata 4\na\nb\n\nD file.txt\n", "fast-import", "--quiet");
+var binary = await git.GetBranchHeadAsync(repo, "refs/heads/stats", default);
+Check((await git.GetCommitInfoAsync(repo, binary, default)).Size == new CommitSize(3, 2, 1, 1), "binary, added and deleted files counted without binary line estimates");
+await Git($"commit refs/heads/stats\ncommitter Fixture <fixture@example.invalid> 1000000000 +0000\ndata 5\nmerge\nfrom {binary}\nmerge {empty}\nM 100644 inline merged.txt\ndata 2\nm\n\n", "fast-import", "--quiet");
+var merge = await git.GetBranchHeadAsync(repo, "refs/heads/stats", default);
+Check((await git.GetCommitInfoAsync(repo, merge, default)).Size == new CommitSize(1, 1, 0, 0), "merge size compared with first parent");
+Console.WriteLine("PASS: complete commit metadata and size for root, regular, empty, binary and merge commits.");
 await SubmoduleFetchChecks.RunAsync();
 
 async Task Git(string? inputText, params string[] args)

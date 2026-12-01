@@ -7,10 +7,13 @@ contains two applications sharing the same review engine:
 
 | Application | Interface | Windows x64 distribution |
 | --- | --- | --- |
-| Desktop 4.2.0 | WPF desktop app with a system tray icon | Self-contained EXE |
-| Service 4.2.0 | ASP.NET Core server with a bundled React browser UI | Windows service MSI or portable ZIP |
+| Desktop 4.2.1 | WPF desktop app with a system tray icon | Self-contained EXE |
+| Service 4.2.1 | ASP.NET Core server with a bundled React browser UI | Windows service MSI or portable ZIP |
 
 Both support multiple repositories, review reports and mail notifications.
+Version 4.2.1 searches the latest 500 commits automatically as you type part of a
+SHA, title or description. New reports include the full commit message and SHA,
+changed-file and line counts, and the number of binary files.
 Version 4.2.0 adds persistent run/call IDs, full logs for the last 100 review
 attempts per project, archived report versions and model performance comparison.
 See [review history and model statistics](docs/review-history.md) for retention,

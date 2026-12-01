@@ -87,6 +87,11 @@ public sealed partial class ReportStore
             transaction.Commit();
         }
         MigrateRuns(db);
+        using (var details = Command(db, null, """
+            CREATE TABLE IF NOT EXISTS review_commit_details(
+                review_id INTEGER PRIMARY KEY REFERENCES reviews(id) ON DELETE CASCADE,
+                message TEXT NOT NULL, files INTEGER, added_lines INTEGER, deleted_lines INTEGER, binary_files INTEGER);
+            """)) details.ExecuteNonQuery();
         ImportLegacy(db, Path.Combine(directory, "reports"));
         BindImportedRuns(db);
     }
@@ -229,6 +234,9 @@ public sealed partial class ReportStore
             ("$now", now), ("$manual", manual), ("$failure", result.BudgetSkipped ? "[budget-skip] " + result.Failure : result.Failure), ("$empty", result.EmptyDiff),
             ("$duration", result.AnalysisDuration?.Ticks), ("$raw", result.UnstructuredResponse), ("$markdown", markdown), ("$run", runId));
         var reviewId = (long)save.ExecuteScalar()!;
+        using (var details = Command(db, transaction, "INSERT INTO review_commit_details VALUES($id,$message,$files,$added,$deleted,$binary)",
+            ("$id", reviewId), ("$message", commit.Message), ("$files", commit.Size?.Files), ("$added", commit.Size?.AddedLines),
+            ("$deleted", commit.Size?.DeletedLines), ("$binary", commit.Size?.BinaryFiles))) details.ExecuteNonQuery();
         using (var scope = Command(db, transaction, result.AllFilesExcluded
             ? "INSERT OR IGNORE INTO excluded_reviews(review_id) VALUES($id)"
             : "DELETE FROM excluded_reviews WHERE review_id=$id", ("$id", reviewId)))

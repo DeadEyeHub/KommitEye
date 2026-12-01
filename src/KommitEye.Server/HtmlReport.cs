@@ -16,9 +16,17 @@ public static class HtmlReport
     public static string Render(string title, string markdown, bool fragment = false)
     {
         var body = new StringBuilder();
-        var code = false; var list = false;
+        var code = false; var list = false; var indented = false;
         foreach (var line in markdown.Replace("\r\n", "\n").Split('\n'))
         {
+            if (!code && line.StartsWith("    ", StringComparison.Ordinal))
+            {
+                if (list) { body.AppendLine("</ul>"); list = false; }
+                if (!indented) { body.Append("<pre><code>"); indented = true; }
+                body.AppendLine(WebUtility.HtmlEncode(line[4..]));
+                continue;
+            }
+            if (indented) { body.AppendLine("</code></pre>"); indented = false; }
             if (line.StartsWith("```"))
             {
                 if (list) { body.AppendLine("</ul>"); list = false; }
@@ -42,6 +50,7 @@ public static class HtmlReport
             else body.Append("<p>").Append(Inline(line)).AppendLine("</p>");
         }
         if (code) body.AppendLine("</code></pre>");
+        if (indented) body.AppendLine("</code></pre>");
         if (list) body.AppendLine("</ul>");
         if (fragment) return body.ToString();
         return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +

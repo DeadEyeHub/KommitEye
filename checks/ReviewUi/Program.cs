@@ -30,7 +30,11 @@ static class Program
             ReviewTrace.InvokeToolAsync("git_diff", "{}", "fixture-retry", _ => Task.FromResult("{\"status\":\"ok\"}")).GetAwaiter().GetResult();
             for (var n = 0; n < 100; n++) trace.Log("model", $"Fixture log line {n}: review progress for {current.Model}");
             trace.Usage(new TokenUsage(1000 + i * 10, 500, 1500 + i * 10));
-            store.Save("fixture.md", "fixture.md", root, "main", new CommitInfo(new string('a', 40), "Fixture author", DateTimeOffset.UtcNow, "Review history fixture"), new ReviewResult(), false, $"# Fixture review {i + 1}", default);
+            var commit = new CommitInfo(new string('a', 40), "Fixture author", DateTimeOffset.UtcNow,
+                "Полное название коммита: автоматический поиск по последним 500 изменениям, сохранение описания и размера в отчётах",
+                Message: "Полное описание коммита\n\nНесколько строк с подробностями.\n```\n<script>inert</script>", Size: new CommitSize(12, 123, 45, 2));
+            store.Save("fixture.md", "fixture.md", root, "main", commit, new ReviewResult(), false,
+                ReportRenderer.Render("main", commit, new ReviewResult(), false), default);
             trace.Finish("completed", new ReviewResult());
         }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -48,6 +52,8 @@ static class Program
                 var reports = new ReportsWindow(new ReportWriter(store)) { Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false };
                 reports.Show(); await Task.Delay(250);
                 Descendants<CheckBox>(reports).Single(c => c.Name == "ArchivesBox").IsChecked = true; await Task.Delay(350);
+                var entries = Descendants<DataGrid>(reports).Single(); entries.SelectedIndex = 0; await Task.Delay(200);
+                if (entries.SelectedItem is not ReviewReportEntry { Size.Files: 12 }) throw new Exception("Commit size missing from report browser.");
                 Render(reports, Path.Combine(root, "reports-desktop.png")); reports.Close();
                 var log = new LogWindow { Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false };
                 log.SetText(string.Join('\n', Enumerable.Range(1, 200).Select(i => "Fixture line " + i)));

@@ -123,6 +123,7 @@ try
     Check(new ReportWriter().List().Count == 4, "restart retains SQLite-only reports");
     OutcomeChecks.Run(Path.Combine(directory, "outcome-checks"));
     await RunHistoryChecks.Run(Path.Combine(directory, "run-history"));
+    CommitDetailsChecks.Run(Path.Combine(directory, "commit-details"));
 }
 finally
 {

@@ -1,11 +1,16 @@
 using System.Globalization;
+using KommitEye.Models;
 
 namespace KommitEye.Services;
 
 public sealed record ReviewReportEntry(long Id, string ReportName, string Repository, string Branch,
     string Sha, string Subject, string Author, DateTimeOffset? CommitDate, DateTimeOffset SavedAt,
-    bool Legacy, string Outcome, long? RunId = null, bool Archived = false, bool Migrated = false)
+    bool Legacy, string Outcome, long? RunId = null, bool Archived = false, bool Migrated = false,
+    string Message = "", CommitSize? Size = null)
 {
+    public string SizeLabel => Size is { } size ? Localization.Format("{0} files; +{1} / -{2}; binary: {3}",
+        "Файлов: {0}; +{1} / -{2}; бинарных: {3}", size.Files, size.AddedLines, size.DeletedLines, size.BinaryFiles)
+        : Localization.Text("Not recorded", "Не сохранён");
     public string ShortSha => Sha[..Math.Min(8, Sha.Length)];
     public string VersionLabel => Archived ? Localization.Text("Archive", "Архив") : Localization.Text("Current", "Текущий");
     public string OutcomeLabel => Outcome switch
@@ -89,6 +94,7 @@ public sealed partial class ReportStore
                     COALESCE(r.reviewed_at,g.modified) AS saved_at,
                     r.reviewed_at IS NULL AS legacy,r.markdown,r.author_email,r.run_id,r.archived,
                     COALESCE((SELECT legacy FROM review_runs WHERE id=r.run_id),0) AS migrated,
+                    COALESCE(d.message,'') AS message,d.files,d.added_lines,d.deleted_lines,d.binary_files,
                     CASE
                         WHEN r.reviewed_at IS NULL THEN legacy_outcome(r.markdown)
                         WHEN substr(r.failure,1,14)='[budget-skip] ' THEN 'skipped'
@@ -99,7 +105,9 @@ public sealed partial class ReportStore
                         WHEN r.unstructured_response IS NOT NULL OR EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'unknown'
                         ELSE 'clean'
                     END AS outcome
-                FROM reviews r JOIN report_groups g ON g.id=r.group_id WHERE g.archived=0 AND ($archives=1 OR r.archived=0)
+                FROM reviews r JOIN report_groups g ON g.id=r.group_id
+                LEFT JOIN review_commit_details d ON d.review_id=r.id
+                WHERE g.archived=0 AND ($archives=1 OR r.archived=0)
             ), matches AS (
                 SELECT * FROM entries WHERE ($name IS NULL OR name=$name)
                     AND ($outcome IS NULL OR $outcome='' OR outcome=$outcome) AND
@@ -114,7 +122,8 @@ public sealed partial class ReportStore
             ("$query", query), ("$name", reportName), ("$outcome", outcome), ("$archives", includeArchived));
         var total = (long)count.ExecuteScalar()!;
         using var command = Command(db, transaction, source + $"""
-            SELECT id,name,repository,branch,commit_sha,subject,author,commit_date,saved_at,legacy,outcome,run_id,archived,migrated FROM matches
+            SELECT id,name,repository,branch,commit_sha,subject,author,commit_date,saved_at,legacy,outcome,run_id,archived,migrated,
+                message,files,added_lines,deleted_lines,binary_files FROM matches
             ORDER BY ({order}) IS NULL, {order} {(descending ? "DESC" : "ASC")},id {(descending ? "DESC" : "ASC")}
             LIMIT $limit OFFSET $offset
             """, ("$query", query), ("$name", reportName), ("$outcome", outcome), ("$limit", limit), ("$offset", offset), ("$archives", includeArchived));
@@ -124,7 +133,8 @@ public sealed partial class ReportStore
                 rows.GetString(3), rows.GetString(4), rows.GetString(5), rows.GetString(6),
                 rows.IsDBNull(7) ? null : DateTimeOffset.Parse(rows.GetString(7), CultureInfo.InvariantCulture),
                 DateTimeOffset.Parse(rows.GetString(8), CultureInfo.InvariantCulture), rows.GetBoolean(9), rows.GetString(10),
-                rows.IsDBNull(11) ? null : rows.GetInt64(11), rows.GetBoolean(12), rows.GetBoolean(13)));
+                rows.IsDBNull(11) ? null : rows.GetInt64(11), rows.GetBoolean(12), rows.GetBoolean(13), rows.GetString(14),
+                rows.IsDBNull(15) ? null : new CommitSize(rows.GetInt32(15), rows.GetInt64(16), rows.GetInt64(17), rows.GetInt32(18))));
         transaction.Commit();
         return new(items, total, offset, limit);
     }

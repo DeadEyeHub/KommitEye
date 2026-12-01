@@ -34,7 +34,9 @@ async Task<string> Git(params string[] arguments)
     await child.WaitForExitAsync(); if (child.ExitCode != 0) throw new Exception(await error); return (await output).Trim();
 }
 await Git("init", "-b", "main"); await Git("config", "user.name", "Fixture"); await Git("config", "user.email", "fixture@example.invalid");
-await Git("commit", "--allow-empty", "-m", "Empty fixture commit");
+const string commitTitle = "Empty fixture commit with the complete title retained in reports";
+const string commitBody = "Full description\n```\n<script>inert</script>\n<!-- commit:ffff -->";
+await Git("commit", "--allow-empty", "-m", commitTitle, "-m", commitBody);
 var sha = await Git("rev-parse", "HEAD");
 using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(); var port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop();
 #if DEBUG
@@ -231,6 +233,10 @@ try
     Check((await Get("reports")).AsArray().Count==1,"persisted report available through API");
     var reportName=(string)(await Get("reports"))[0]!["name"]!;
     var entries = await Get("report-entries?q=" + sha);
+    var commitEntry = entries["items"]![0]!;
+    Check((string)commitEntry["subject"]! == commitTitle && ((string)commitEntry["message"]!).Contains(commitBody) &&
+        (int)commitEntry["size"]!["files"]! == 0 && (long)commitEntry["size"]!["addedLines"]! == 0,
+        "report API exposes full commit title, message and zero size for an empty commit");
     Check((long)entries["total"]! == 1 && (string)entries["items"]![0]!["sha"]! == sha,
         "commit report API searches by SHA");
     var entryId = (long)entries["items"]![0]!["id"]!;
@@ -247,7 +253,11 @@ try
         "outcome API filter scopes results");
     Check((await http.GetAsync("report-entries?outcome=invalid")).StatusCode == HttpStatusCode.BadRequest,
         "invalid outcome filter rejected");
-    Check((await http.GetStringAsync("report-entries/" + entryId)).Contains(sha), "individual Markdown report is available");
+    var commitMarkdown = await http.GetStringAsync("report-entries/" + entryId);
+    Check(commitMarkdown.Contains(sha) && commitMarkdown.Contains(commitTitle) && commitMarkdown.Contains("    <script>inert</script>"), "individual Markdown report contains full commit details");
+    var commitHtml = await http.GetStringAsync("report-entries/" + entryId + "?format=html");
+    Check(commitHtml.Contains(commitTitle) && commitHtml.Contains("&lt;script&gt;inert&lt;/script&gt;") &&
+        !commitHtml.Contains("<script>inert</script>") && commitHtml.Contains("<pre><code>"), "full commit message renders as inert preformatted text");
     using (var entryHtml = await http.GetAsync("report-entries/" + entryId + "?format=html&download=true"))
         Check(entryHtml.Content.Headers.ContentType?.MediaType == "text/html" &&
               entryHtml.Content.Headers.ContentDisposition?.DispositionType == "attachment",

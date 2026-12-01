@@ -481,6 +481,7 @@ summary {
 .login .muted {
   margin-top: 28px;
 }
+.commit-search { flex: 1 1 300px; min-width: 0; max-width: 100%; }
 .commit-list {
   width: 100%;
   margin-top: 16px;

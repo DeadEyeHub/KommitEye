@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { RepositoryConnection } from "./RepositoryConnection";
 import { BranchSelect } from "./BranchSelect";
+import { CommitPicker } from "./CommitPicker";
 import { ProjectLog } from "./ProjectLog";
 import {
   t,
@@ -17,6 +18,7 @@ import {
 export function Projects({ tick }: { tick: number }) {
   const [startConfirmation, setStartConfirmation] = useState<Data | null>(null);
   const [starting, setStarting] = useState(false);
+  const [selection, setSelection] = useState(0);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -34,11 +36,6 @@ export function Projects({ tick }: { tick: number }) {
     [log, setLog] = useState(""),
     [details, setDetails] = useState(false),
     [logProject, setLogProject] = useState<Data | null>(null),
-    [sha, setSha] = useState(""),
-    [commits, setCommits] = useState<Data[]>([]),
-    [offset, setOffset] = useState(0),
-    [head, setHead] = useState(""),
-    [hasMore, setHasMore] = useState(true),
     [usage, setUsage] = useState<Data | null>(null);
   const load = () =>
     api("/projects")
@@ -229,11 +226,7 @@ export function Projects({ tick }: { tick: number }) {
                           className="text-button"
                           onClick={() => {
                             setSelected(p.projectId);
-                            setCommits([]);
-                            setOffset(0);
-                            setHead("");
-                            setHasMore(true);
-                            setSha("");
+                            setSelection(n => n + 1);
                           }}
                         >
                           {p.displayName || t("Без названия", "Untitled")}
@@ -351,85 +344,16 @@ export function Projects({ tick }: { tick: number }) {
           {selected && (
             <section className="panel">
               <h2>{t("Выбранный проект", "Selected project")}</h2>
-              <div className="buttons">
-                <input
-                  aria-label="Commit SHA"
-                  placeholder="Commit SHA"
-                  value={sha}
-                  onChange={(e) => setSha(e.target.value)}
-                />
-                <Action
-                  onClick={async () => {
-                    if (!sha.trim())
-                      throw new Error(t("Введите SHA", "Enter SHA"));
-                    await api(`/projects/${selected}/reviews`, {
-                      requestKey: requestId(),
-                      sha: sha.trim(),
-                    });
-                    await load();
-                  }}
-                >
-                  {t("Проверить коммит", "Review commit")}
-                </Action>
-                <Action
-                  onClick={async () => {
-                    const page = await api<Data>(
-                      `/projects/${selected}/commits?offset=${offset}&head=${head}`,
-                    );
-                    setCommits([...commits, ...page.commits]);
-                    setOffset(offset + page.commits.length);
-                    setHead(page.head);
-                    setHasMore(page.hasMore);
-                  }}
-                >
-                  {hasMore
-                    ? t("Загрузить 100 коммитов", "Load 100 commits")
-                    : t("Конец истории", "End of history")}
-                </Action>
-                <Action
-                  onClick={async () => {
-                    if (!sha.trim())
-                      throw new Error(t("Введите SHA", "Enter SHA"));
-                    await api(`/projects/${selected}/start-commit`, {
-                      requestKey: requestId(),
-                      sha: sha.trim(),
-                    });
-                    setError(
-                      t(
-                        "Начальный коммит сохранён. Нажмите «Запустить».",
-                        "Starting commit saved. Click Start.",
-                      ),
-                    );
-                  }}
-                >
-                  {t(
-                    "Начать мониторинг с этого SHA",
-                    "Set monitoring start SHA",
-                  )}
-                </Action>
-              </div>
-              {commits.length > 0 && (
-                <div
-                  className="commit-list"
-                  role="radiogroup"
-                  aria-label={t("Коммиты", "Commits")}
-                >
-                  {commits.map((c) => {
-                    const author = c.author || t("Автор неизвестен", "Unknown author");
-                    const date = c.date ? new Date(c.date).toLocaleString(language === "ru" ? "ru-RU" : "en-GB") : "";
-                    const description = c.message || c.subject;
-                    return (
-                      <label className="commit-row" key={c.sha} title={`${c.sha}\n${author} · ${date}\n\n${description}`}>
-                        <input type="radio" name="selected-commit" value={c.sha} checked={sha === c.sha} onChange={() => setSha(c.sha)} />
-                        <code>{c.sha?.slice(0, 10)}</code>
-                        <span className="commit-author">{author}</span>
-                        <time dateTime={c.date}>{date}</time>
-                        <span className="commit-description">{c.subject}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
+              <CommitPicker key={JSON.stringify([selected, selection, data.projects.find((p: Data) => p.projectId === selected)?.branchRef, data.projects.find((p: Data) => p.projectId === selected)?.repositoryPath])}
+                project={selected}
+                onReview={async sha => {
+                  await api(`/projects/${selected}/reviews`, { requestKey: requestId(), sha });
+                  await load();
+                }}
+                onStart={async sha => {
+                  await api(`/projects/${selected}/start-commit`, { requestKey: requestId(), sha });
+                  setError(t("Начальный коммит сохранён. Нажмите «Запустить».", "Starting commit saved. Click Start."));
+                }} />
               <div className="section-heading">
                 <h2>{t("Журнал", "Journal")}</h2>
                 <label className="check">
@@ -496,7 +420,6 @@ export function Projects({ tick }: { tick: number }) {
                 if (selected === deleting.projectId) {
                   setSelected("");
                   setLog("");
-                  setCommits([]);
                 }
                 setDeleting(null);
                 await load();

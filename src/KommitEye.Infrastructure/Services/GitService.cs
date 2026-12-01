@@ -342,20 +342,49 @@ public sealed class GitService
         string sha,
         CancellationToken cancellationToken)
     {
-        const string format = "%H%x1f%an%x1f%aI%x1f%ae%x1f%s";
+        const string format = "%H%x00%an%x00%aI%x00%ae%x00%s%x00%B%x00";
         if (sha.Length != 40 || !sha.All(Uri.IsHexDigit)) throw new GitException("A full commit SHA is required.");
-        var metadata = await ReadPageAsync(repositoryPath, 0, 16_000, cancellationToken,
+        var metadata = await ReadPageAsync(repositoryPath, 0, 2_000_000, cancellationToken,
             "show", "--no-show-signature", "-s", $"--format={format}", sha, "--");
         if (metadata.ExitCode != 0 || metadata.HasMore) throw new GitException("Commit metadata unavailable or exceeds output limit.");
-        var output = metadata.Output.Trim();
-        var parts = output.Split('\x1f', 5);
-        if (parts.Length != 5 || !DateTimeOffset.TryParse(parts[2], CultureInfo.InvariantCulture,
+        var parts = metadata.Output.Split('\0');
+        if (parts.Length < 7 || !DateTimeOffset.TryParse(parts[2], CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind, out var date))
             throw new GitException(Localization.Format(
                 "Could not read commit data for {0}.",
                 "Не удалось прочитать данные коммита {0}.",
                 sha));
-        return new CommitInfo(parts[0], parts[1], date, parts[4], parts[3]);
+        var size = await GetCommitSizeAsync(repositoryPath, sha, cancellationToken);
+        return new CommitInfo(parts[0], parts[1], date, parts[4], parts[3], parts[5].TrimEnd('\r', '\n'), size);
+    }
+
+    public async Task<CommitSize> GetCommitSizeAsync(string repositoryPath, string sha, CancellationToken token)
+    {
+        if (sha.Length != 40 || !sha.All(Uri.IsHexDigit)) throw new GitException("A full commit SHA is required.");
+        // Raw parents also work at a shallow boundary; never misreport a shallow commit as a root.
+        var raw = await ReadPageAsync(repositoryPath, 0, 2_000_000, token, "cat-file", "commit", sha);
+        var headerEnd = raw.Output.IndexOf("\n\n", StringComparison.Ordinal);
+        if (raw.ExitCode != 0 || headerEnd < 0) throw new GitException("Cannot read commit parents for change statistics.");
+        var parent = raw.Output[..headerEnd].Split('\n').FirstOrDefault(line => line.StartsWith("parent ", StringComparison.Ordinal))?[7..];
+        var options = new[] { "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--numstat", "-z" };
+        string[] arguments = parent is null
+            ? ["diff-tree", "--root", "--no-commit-id", "-r", .. options, sha, "--"]
+            : ["diff", .. options, parent, sha, "--"];
+        var stats = await ReadPageAsync(repositoryPath, 0, 32_000_000, token, arguments);
+        if (stats.ExitCode != 0 || stats.HasMore) throw new GitException("Commit change statistics unavailable or exceed output limit.");
+        int files = 0, binary = 0; long added = 0, deleted = 0;
+        foreach (var record in stats.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var first = record.IndexOf('\t'); var second = first < 0 ? -1 : record.IndexOf('\t', first + 1);
+            if (first < 1 || second < 0) throw new GitException("Invalid Git numstat record.");
+            files++;
+            if (record[..first] == "-" && record[(first + 1)..second] == "-") { binary++; continue; }
+            if (!long.TryParse(record[..first], NumberStyles.None, CultureInfo.InvariantCulture, out var a) ||
+                !long.TryParse(record[(first + 1)..second], NumberStyles.None, CultureInfo.InvariantCulture, out var d))
+                throw new GitException("Invalid Git numstat line counts.");
+            added = checked(added + a); deleted = checked(deleted + d);
+        }
+        return new(files, added, deleted, binary);
     }
 
     private static async Task<string> RunRequiredAsync(

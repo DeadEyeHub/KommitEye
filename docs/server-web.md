@@ -44,6 +44,13 @@ selection. Missing repository/branch selections produce validation errors before
 a job is created. Clicking a report opens its formatted HTML in a new tab;
 separate Markdown and HTML download links remain available.
 
+If Git reports **dubious ownership**, use **Load branches → Trust this repository**
+in project settings. Confirmed repository roots are stored in `trusted-git.config`
+inside the server data directory and applied to every Git process, including review
+tools. This does not require a writable `.gitconfig` in a virtual service account's
+profile. The action verifies access after saving; it never trusts all paths or
+changes filesystem ownership/permissions. Keep this file when moving server data.
+
 Each review card and its preview include **Download full log / Скачать полный лог**.
 The download contains only that review's run, including for archived reviews of
 the same commit. It streams the complete retained log without the journal's tail

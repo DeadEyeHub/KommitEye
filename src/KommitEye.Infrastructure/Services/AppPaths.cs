@@ -9,6 +9,7 @@ public static class AppPaths
     public static string ModelsConfig => Path.Combine(DataDirectory, "models.conf");
     public static string SettingsConfig => Path.Combine(DataDirectory, "settings.conf");
     public static string StateFile => Path.Combine(DataDirectory, "state.json");
+    public static string GitTrustConfig => Path.Combine(DataDirectory, "trusted-git.config");
     public static string ReportsDirectory => Path.Combine(DataDirectory, "reports");
     public static string JournalLog => Path.Combine(DataDirectory, "journal.log");
     public static string ModelLog => Path.Combine(DataDirectory, "model-log.log");

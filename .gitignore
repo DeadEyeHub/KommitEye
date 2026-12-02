@@ -46,6 +46,8 @@ data/
 admin.json
 author-access.json
 projects.json
+trusted-git.config
+trusted-git.config.lock
 mail-settings.json
 mail-queue.json
 server.db

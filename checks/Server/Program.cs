@@ -45,7 +45,8 @@ const string buildConfiguration = "Debug";
 const string buildConfiguration = "Release";
 #endif
 var serviceConfig = args.Contains("--service-config");
-var serverArgument = args.FirstOrDefault(arg => arg is not ("--certificate-protection" or "--service-config"));
+var ownershipCheck = args.Contains("--ownership");
+var serverArgument = args.FirstOrDefault(arg => arg is not ("--certificate-protection" or "--service-config" or "--ownership"));
 var serverPath = serverArgument is not null ? Path.GetFullPath(serverArgument) : Path.GetFullPath($"src/KommitEye.Server/bin/{buildConfiguration}/net10.0/KommitEye.Server.dll");
 var useAppHost = !Path.GetExtension(serverPath).Equals(".dll", StringComparison.OrdinalIgnoreCase);
 var gitExecutable = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
@@ -74,6 +75,12 @@ void Start()
         start.ArgumentList.Add("--git-path"); start.ArgumentList.Add(gitExecutable);
     }
     start.Environment["KOMMITEYE_DATA_DIR"] = Path.Combine(root, "data"); start.Environment.Remove("KOMMITEYE_ADMIN_PASSWORD");
+    if (ownershipCheck)
+    {
+        start.Environment["GIT_TEST_ASSUME_DIFFERENT_OWNER"] = "1";
+        start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        start.Environment["GIT_CONFIG_GLOBAL"] = Path.Combine(root, "missing-service-profile", ".gitconfig");
+    }
     start.Environment.Remove("KOMMITEYE_KEY_CERTIFICATE_PASSWORD_FILE");
     start.Environment.Remove("KOMMITEYE_KEY_CERTIFICATE");
     if (useCertificate) start.Environment["KOMMITEYE_KEY_CERTIFICATE"] = certificatePath;
@@ -172,6 +179,17 @@ try
     Check(folders!["entries"]!.AsArray().All(e => e!["directory"]!.GetValue<bool>()),"repository picker lists directories only");
     var files = await Post("repositories/browse",new {path=fixtureKey,files=true});
     Check(files!["entries"]!.AsArray().Any(e => (string)e!["path"]! == fixtureKey) && !files.ToJsonString().Contains("PRIVATE-KEY-CONTENT"),"key picker returns metadata without private key contents");
+    if (ownershipCheck)
+    {
+        using (var untrusted = await http.PostAsJsonAsync("repositories/branches", new { path = repo }))
+            Check(untrusted.StatusCode == HttpStatusCode.Conflict &&
+                (await untrusted.Content.ReadAsStringAsync()).Contains("repository_ownership"), "ownership error offers the trust action");
+        await Post("repositories/trust", new { path = repo });
+        Check((await Post("repositories/branches", new { path = repo }))!.AsArray().Count == 1,
+            "trust action reloads branches despite an unavailable service Git profile");
+        Check(File.Exists(Path.Combine(root, "data", "trusted-git.config")) &&
+            !File.Exists(Path.Combine(root, "missing-service-profile", ".gitconfig")), "trust API uses application data instead of service profile");
+    }
     Check((string)(await Post("repositories/detect",project))!["mode"]! == "ssh-agent","authentication detection supports local repositories");
     foreach(var mode in new[]{"auto","ssh-agent","ssh-key","putty-key","https"})
     {

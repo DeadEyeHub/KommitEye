@@ -47,6 +47,7 @@ public sealed partial class GitService
             @"(?i)([?&](?:token|access_token|password|key|signature)=)[^\s&\""<>]*", "$1[redacted]");
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> FetchLocks =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private static readonly SemaphoreSlim TrustLock = new(1, 1);
 
     public async Task<GitRepositoryIdentity> GetRepositoryIdentityAsync(
         string repositoryPath,
@@ -81,15 +82,25 @@ public sealed partial class GitService
         if (probe.ExitCode != 0 && !IsDubiousOwnership(probe.Error))
             throw new GitException(probe.Error.Trim());
 
-        // Confirm Git resolves this exact worktree before persisting trust in the service account.
+        // Confirm this exact worktree; never authorize its parent or all repositories.
         var resolved = probe.ExitCode == 0 ? probe.Output :
             await RunRequiredAsync(root, token, "-c", "safe.directory=" + gitPath, "rev-parse", "--show-toplevel");
         if (!string.Equals(root, NormalizePath(resolved.TrimEnd('\r', '\n')),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new ArgumentException("Select the repository root folder.");
-        if (probe.ExitCode != 0)
-            await RunRequiredAsync(AppContext.BaseDirectory, token, "config", "--global", "--fixed-value",
+        await TrustLock.WaitAsync(token);
+        try
+        {
+            // Virtual service accounts need not have a writable Git user profile.
+            // Git performs atomic config updates in the application's existing data directory.
+            Directory.CreateDirectory(AppPaths.DataDirectory);
+            await RunRequiredAsync(root, token, "-c", "safe.directory=" + gitPath,
+                "config", "--file", AppPaths.GitTrustConfig, "--fixed-value",
                 "--replace-all", "safe.directory", gitPath, gitPath);
+        }
+        finally { TrustLock.Release(); }
+        // Use the ordinary process path, without a one-off safe.directory override.
+        await RunRequiredAsync(root, token, "rev-parse", "--show-toplevel");
     }
 
     public async Task ValidateRepositoryAsync(string repositoryPath, CancellationToken cancellationToken)
@@ -722,6 +733,13 @@ public sealed partial class GitService
         }
         if (settings is not null)
             ApplyAuthentication(startInfo, settings);
+        // Command-scope includes remain effective for read-only Git tools even after
+        // inherited GIT_* environment variables have been removed above.
+        if (File.Exists(AppPaths.GitTrustConfig))
+        {
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add("include.path=" + AppPaths.GitTrustConfig.Replace(Path.DirectorySeparatorChar, '/'));
+        }
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
 

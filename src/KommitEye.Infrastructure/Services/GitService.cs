@@ -1034,6 +1034,13 @@ internal sealed record GitCommandTrace(
 
 internal sealed class GitTimeoutException(string message) : GitException(message);
 
+public sealed class SubmoduleOwnershipException(string directory) : GitException(Localization.Format(
+    "Git refused access to submodule '{0}' because it is owned by a different account.",
+    "Git отклонил доступ к подмодулю «{0}»: владелец отличается от учётной записи службы.", directory))
+{
+    public string DirectoryPath { get; } = directory;
+}
+
 public class GitException : Exception
 {
     public GitException(string message) : base(message) { }

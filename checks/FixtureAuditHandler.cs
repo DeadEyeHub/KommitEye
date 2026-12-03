@@ -4,7 +4,7 @@ using KommitEye.Services;
 
 // Keep existing draft/repair fixtures focused on their phase. Final confirmation
 // must refer to a real numbered source line supplied by the host.
-sealed class FixtureAuditHandler(HttpMessageHandler draft) : DelegatingHandler(draft)
+sealed class FixtureAuditHandler(HttpMessageHandler draft, string? relatedFile = null) : DelegatingHandler(draft)
 {
     public int Audits { get; private set; }
 
@@ -19,7 +19,11 @@ sealed class FixtureAuditHandler(HttpMessageHandler draft) : DelegatingHandler(d
         var decisions = input.RootElement.GetProperty("candidates").EnumerateArray().Select(item =>
         {
             var finding = ReviewParser.Parse(item.GetProperty("report").GetString()!).Findings.Single();
-            var source = item.GetProperty("sources").EnumerateArray().Single(s => s.GetProperty("Side").GetString() == finding.Side);
+            var sources = item.GetProperty("sources").EnumerateArray().ToArray();
+            if (relatedFile != null && !sources.Any(s => s.GetProperty("File").GetString() == relatedFile &&
+                s.GetProperty("Lines").EnumerateObject().Any(l => l.Value.GetString()!.Contains("CheckCount"))))
+                throw new Exception("The previously inspected contract did not reach the audit.");
+            var source = sources.Single(s => s.GetProperty("File").GetString() == finding.File && s.GetProperty("Side").GetString() == finding.Side);
             var quote = source.GetProperty("Lines").GetProperty(finding.Line!.Value.ToString()).GetString();
             return new { id = item.GetProperty("id").GetInt32(), action = "keep", evidence = "The cited fixture statement triggers the reported consequence.",
                 file = finding.File, side = finding.Side, line = finding.Line, quote, condition = "When executed", consequence = "Fixture failure", contradicted = false };

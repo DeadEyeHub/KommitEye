@@ -14,6 +14,8 @@ public sealed partial class GitToolSession : IDisposable
     private readonly HashSet<string> _verifiedFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _nextOffsets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<int>> _readOffsets = new(StringComparer.Ordinal);
+    private sealed record TextCursor(int Offset, int? StartLine, int? EndLine, int HexReads = 0);
+    private readonly Dictionary<(string Commit, string Path), TextCursor> _pendingText = [];
     private sealed record SearchReceipt(string Location, int? Next);
     private readonly Dictionary<(string Key, int Offset), SearchReceipt> _shownSearchPages = new();
     private readonly Dictionary<string, FileStream> _snapshots = new(StringComparer.Ordinal);
@@ -43,6 +45,7 @@ public sealed partial class GitToolSession : IDisposable
     internal void ClearSearchHistory()
     {
         _shownSearchPages.Clear();
+        _pendingText.Clear();
         foreach (var child in _submodules.Values) child.ClearSearchHistory();
     }
 
@@ -51,6 +54,7 @@ public sealed partial class GitToolSession : IDisposable
         foreach (var snapshot in _snapshots.Values) snapshot.Dispose();
         _snapshots.Clear();
         _nextOffsets.Clear();
+        _pendingText.Clear();
         _readOffsets.Clear();
         _verifiedFiles.Clear();
     }
@@ -269,6 +273,8 @@ public sealed partial class GitToolSession : IDisposable
         if (startLine.HasValue != endLine.HasValue || startLine is < 1 or > 2_000_000 ||
             endLine is < 1 or > 2_000_000 || endLine < startLine || endLine - startLine >= 500)
             throw new ArgumentException("Provide both start_line and end_line as an inclusive range of 1 to 500 lines.");
+        if (name == "git_file" && _literalFiles.TryGetValue((commit, path!), out var literalFile))
+            return ReadLiteralFile(literalFile, Sha, commit, path!, format, offset, startLine, endLine);
         var key = JsonSerializer.Serialize(new { name, commit, path, query, startLine, endLine, recursive });
         var replay = _readOffsets.TryGetValue(key, out var readOffsets) && readOffsets.Contains(offset);
         if (name == "git_search" && _shownSearchPages.TryGetValue((key, offset), out var shown))
@@ -304,7 +310,27 @@ public sealed partial class GitToolSession : IDisposable
                 throw new GitToolQueryException($"'{path}' is a submodule. Use git_diff to inspect the gitlink or the submodule argument for a changed submodule.");
             _verifiedFiles.Add(commit + ":" + path);
         }
-        if (format == "hex") return await ReadHexAsync(commit, path!, byteOffset, byteCount, token, trace);
+        if (format == "hex")
+        {
+            var bytes = await ReadHexAsync(commit, path!, byteOffset, byteCount, token, trace);
+            if (!_pendingText.TryGetValue((commit, path!), out var cursor)) return bytes;
+            if (cursor.HexReads < 2)
+            {
+                _pendingText[(commit, path!)] = cursor with { HexReads = cursor.HexReads + 1 };
+                return bytes;
+            }
+            var nextArgs = new Dictionary<string, object> { ["commit"] = commit, ["path"] = path!, ["offset"] = cursor.Offset };
+            if (cursor.StartLine is int first && cursor.EndLine is int last)
+            {
+                nextArgs["start_line"] = first;
+                nextArgs["end_line"] = last;
+            }
+            var page = await ExecuteAsync("git_file", JsonSerializer.Serialize(nextArgs), token, trace);
+            var response = System.Text.Json.Nodes.JsonNode.Parse(bytes)!.AsObject();
+            response["continued_text_page"] = System.Text.Json.Nodes.JsonNode.Parse(page);
+            response["text_page_arguments"] = JsonSerializer.SerializeToNode(nextArgs);
+            return response.ToJsonString();
+        }
         var command = name switch
         {
             "git_metadata" => new[] { "cat-file", "commit", commit },
@@ -386,7 +412,7 @@ public sealed partial class GitToolSession : IDisposable
                 if (offset < characters && separator < 0) throw new GitException("Invalid search snapshot page.");
                 var end = offset + content.Length;
                 _shownSearchPages[(key, offset)] = new(separator < 0 ? "" : content[..separator], end < characters ? end : null);
-                content = content.Replace('\0', ':');
+                content = MaskSearchRows(content, commit).Replace('\0', ':');
             }
             result = new GitResult(0, content, "", offset + content.Length < characters);
         }
@@ -396,7 +422,8 @@ public sealed partial class GitToolSession : IDisposable
             throw new GitException($"{name} failed at {commit} (exit {result.ExitCode}): {GitService.SanitizeDiagnostic(result.Error.Trim())}");
         if (result.HasMore && name == "git_metadata")
             throw new GitException("Metadata output limit exceeded; review is incomplete.");
-        var next = offset + result.Output.Length;
+        var next = name == "git_search" && _shownSearchPages.TryGetValue((key, offset), out var searchPage) && searchPage.Next.HasValue
+            ? searchPage.Next.Value : offset + result.Output.Length;
         // Re-reading a page must not rewind progress or reopen a completed resource.
         if (!replay)
         {
@@ -407,6 +434,13 @@ public sealed partial class GitToolSession : IDisposable
                     _readOffsets[key] = readOffsets = [];
                 readOffsets.Add(offset);
             }
+            if (name == "git_file")
+            {
+                if (result.HasMore && !result.Output.Contains('\0') && !result.Output.Contains('\uFFFD'))
+                    _pendingText[(commit, path!)] = new(next, startLine, endLine);
+                else
+                    _pendingText.Remove((commit, path!));
+            }
             if (name == "git_diff") DiffComplete = !result.HasMore;
         }
         return JsonSerializer.Serialize(new
@@ -415,6 +449,7 @@ public sealed partial class GitToolSession : IDisposable
             reviewed_sha = Sha,
             commit,
             offset,
+            side = commit == Sha && !_deleted ? "NEW" : "OLD",
             next_offset = result.HasMore ? (int?)next : null,
             content = result.Output,
             submodules = _links.Select(link => new { path = _modulePath + link.Key, old_sha = link.Value.Old, new_sha = link.Value.New,
@@ -469,6 +504,10 @@ public sealed partial class GitToolSession : IDisposable
                     throw new GitException($"Submodule '{prefix}' is not initialized locally or uses a symlink/junction. Initialize it manually and fetch its pinned commits; review incomplete.");
             }
             var root = await GitService.ReadPageAsync(directory, 0, PageSize, token, trace, _parameters.GitMetadataTimeoutSeconds, "rev-parse", "--show-toplevel");
+            if (root.ExitCode != 0 && GitService.IsDubiousOwnership(root.Error))
+                throw new SubmoduleOwnershipException(directory);
+            if (root.ExitCode != 0 && !string.IsNullOrWhiteSpace(root.Error))
+                throw new GitException($"Cannot open submodule '{prefix}': {GitService.SanitizeDiagnostic(root.Error.Trim())}");
             if (root.ExitCode != 0 || root.HasMore || !Path.GetFullPath(root.Output.TrimEnd('\r', '\n')).Equals(Path.GetFullPath(directory),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new GitException($"Submodule '{prefix}' has no initialized Git repository; initialize it manually. No automatic clone is permitted.");

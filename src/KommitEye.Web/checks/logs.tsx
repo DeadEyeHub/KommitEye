@@ -5,14 +5,27 @@ import { flushSync } from "react-dom";
 import { LogView } from "../src/features/LogView";
 import { CommitPicker } from "../src/features/CommitPicker";
 import { Diagnostics } from "../src/features/Diagnostics";
+import { Projects } from "../src/features/Projects";
 import "../src/style.css";
 
 const commits = Array.from({ length: 650 }, (_, i) => ({ sha: (i + 1).toString(16).padStart(40, "0"),
   subject: `Fixture commit ${i + 1}`, message: `Fixture commit ${i + 1}\nFull message`, author: "Fixture", date: null }));
 window.fetch = async input => {
   const url = new URL(String(input), location.origin);
+  if (url.pathname === "/api/v1/projects") return Response.json({ projects: [{projectId:"fixture",displayName:"Journal fixture"}], statuses:[], revision:0 });
+  if (url.pathname === "/api/v1/usage") return Response.json(null);
+  if (url.pathname.endsWith("/log")) return new Response("Raw journal fixture");
+  if (url.pathname.endsWith("/log/human")) return Response.json([
+    {id: 1, time:"2026-01-01T10:00:00Z", kind:"model", message:[
+      "MODEL response | request_id=hidden | status=completed", "started: now; finish_reason: tool_calls", "",
+      "reasoning_content:", "Check the changed path.", "", "content:", "I checked the file.", "", "tool_calls:",
+      JSON.stringify({function:{name:"git_diff",arguments:JSON.stringify({path:"example.cs"})}})
+    ].join("\r\n")},
+    {id:2, time:"2026-01-01T10:00:01Z", kind:"tool", message:"git_diff", callId:"fixture_001", status:"completed", durationMs:17},
+  ]);
+  if (url.pathname.endsWith("/tool-calls/fixture_001")) return Response.json({arguments:"{}",result:'{"lines":[1,2]}',error:null});
   const offset = Number(url.searchParams.get("offset") || 0);
-  return Response.json(url.pathname === "/api/v1/diagnostics" ? { items: [], hasMore: false } :
+  return Response.json(url.pathname === "/api/v1/diagnostics/runs" ? [] : url.pathname === "/api/v1/diagnostics" ? { items: [], hasMore: false } :
     { head: "fixture-head", commits: commits.slice(offset, offset + 100), hasMore: offset + 100 < commits.length });
 };
 const root = createRoot(document.getElementById("root")!);
@@ -46,7 +59,20 @@ async function run() {
   lines = Array.from({ length: 100 }, (_, i) => `Event ${i + 1} | asynchronously loaded journal`).join("\n");
   render(); await nextPaint();
   check(atEnd(), "Asynchronously loaded text must open at the bottom");
-  status = "PASS: initial open, following updates, manual scroll preservation, reopen and asynchronous load.";
+  flushSync(() => root.render(<Projects tick={0}/>));
+  await nextPaint();
+  document.querySelector<HTMLButtonElement>(".text-button")!.click(); await nextPaint();
+  const toggle = [...document.querySelectorAll("label")].find(el => el.textContent?.includes("Human-view"))!.querySelector("input")!;
+  toggle.click(); await nextPaint();
+  const human = document.querySelector(".human-journal")!;
+  check(human.textContent!.includes("I checked the file.") && !human.textContent!.includes("request_id="), "Show the reply without transport headers");
+  const summaries = human.querySelectorAll("summary");
+  summaries[0].click(); summaries[1].click(); summaries[2].click(); await nextPaint();
+  check(human.textContent!.includes("Check the changed path.") && human.textContent!.includes('\n  "path": "example.cs"') &&
+    human.textContent!.includes('\n  "lines": [\n    1,'), "Show reasoning, decoded arguments and formatted tool result");
+  toggle.click(); await nextPaint();
+  check(log().textContent === "Raw journal fixture", "Turning off Human-view restores the raw journal");
+  status = "PASS: journal scrolling, Human-view switching, model text, reasoning, formatted tool arguments and results.";
   render();
 }
 run().catch(error => { status = "FAIL: " + error.message; render(); });

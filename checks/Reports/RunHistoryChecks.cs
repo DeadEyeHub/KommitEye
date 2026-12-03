@@ -46,6 +46,18 @@ static class RunHistoryChecks
         {
             first = trace.RunId;
             trace.Log("model", "Bearer fixture-secret password=hidden");
+            trace.Log("model", """
+                MODEL response | response_id=local | request_id=batch | model=fixture | status=completed
+                started: now; finish_reason: tool_calls
+
+                content:
+                Inspect the changed path.
+
+                tool_calls:
+                {"id":"provider-1","function":{"name":"git_diff","arguments":"{}"}}
+                {"id":"provider-2","function":{"name":"git_diff","arguments":"{}"}}
+                """);
+            trace.Log("model", """Review round 1/100; empty recovery attempts=0; {"request_id":"batch","usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}""");
             try { await ReviewTrace.InvokeToolAsync("git_diff", "{}", "provider-1", _ => throw new TimeoutException("timeout")); } catch (TimeoutException) { }
             await ReviewTrace.InvokeToolAsync("git_diff", "{}", "provider-2", _ => Task.FromResult("{\"status\":\"ok\"}"));
             trace.Usage(new TokenUsage(10, 20, 30)); trace.Usage(null);
@@ -53,6 +65,22 @@ static class RunHistoryChecks
             trace.Finish("completed", new ReviewResult());
         }
         Check(store.Browse().Items.Single().RunId == first && store.ReadReview(23) == "original review", "repeat review archives its predecessor without breaking its URL");
+        var stats = store.StatisticsForRun(first)!;
+        var calls = store.DiagnosticCalls(first, 0, "git_diff");
+        var reply = store.InspectCall(calls[0].CallId)!.Response!;
+        var human = store.HumanJournal("project", null)!;
+        Check(human.Select(e => e.Kind).SequenceEqual(new[] { "journal", "model", "tool", "tool", "journal" }) &&
+            human[1].Message.Contains("Inspect the changed path.") && human[2].Status == "timeout" &&
+            human[3].Message == "git_diff" && human[3].CallId == calls[1].CallId &&
+            store.HumanJournal("project", human[^1].Id) == null && store.HumanJournal("other-project", null)!.Count == 0,
+            "human journal keeps ordered model replies, tool outcomes and review boundaries, and skips unchanged payloads");
+        Check(stats.Tokens == 30 && stats.Requests == 2 && stats.MissingUsage == 1 && stats.Tools.Single().Calls == 2,
+            "per-run statistics keep partial usage separate from tool execution");
+        Check(calls.Select(c => c.Number).SequenceEqual(new long[]{1,2}) && reply.ToolCount == 2 && reply.Usage?.Total == 30 &&
+            store.InspectCall(calls[1].CallId)!.Response?.Id == reply.Id && reply.Body.Contains("Inspect the changed path."),
+            "both calls resolve to their shared historical model response and measured request tokens");
+        Check(store.DiagnosticResponses(first,0).Single().Id == reply.Id && store.ReadResponse(first+1,reply.Id) == null &&
+            store.Runs(null, search:"Subject").Any(r => r.Id == first), "response isolation and commit search");
         Check(store.Browse(includeArchived: true).Items.Single(r => r.Id == 23).Archived && store.AuthorDetail(23, null)!.Findings[0].Comment == "keep this response", "archived findings retain author responses");
         Check(journal.Any(s => s.Contains($"call_id={first}_001")), "tool errors include the same local call ID in the journal");
         Check(journal.All(s => !s.Contains("Ревью начато") && !s.Contains("Ошибка инструмента")), "new trace messages use English without Russian duplicates");

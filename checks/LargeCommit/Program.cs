@@ -3,6 +3,16 @@ using System.Text.Json;
 using KommitEye.Models;
 using KommitEye.Services;
 
+if (args is ["--coverage-audit", var repo, var table, var dispute])
+{
+    await CoverageAuditChecks.RunAsync(repo, table, dispute);
+    return;
+}
+if (args is ["--packet-cases", var caseRepository, .. var caseShas])
+{
+    await GroupedPacketChecks.RunAsync(caseRepository, caseShas);
+    return;
+}
 if (args.Length != 4) throw new ArgumentException("Expected repository, addition SHA, clean deletion SHA, broken deletion SHA.");
 Environment.SetEnvironmentVariable("KOMMITEYE_DATA_DIR", Path.Combine(Path.GetTempPath(), "KommitEye-packet-check-" + Guid.NewGuid()));
 for (var i = 1; i < args.Length; i++)

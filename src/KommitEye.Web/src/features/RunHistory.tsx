@@ -4,7 +4,7 @@ import { t } from "../ui";
 
 type Run = { id: number; sha: string; model: string; startedAt: string; status: string; detailsRetained: boolean; legacy: boolean };
 type Call = { callId: string; runId: number; tool: string; model: string; providerCallId: string | null; retryOf: string | null; status: string; durationMs: number; arguments: string; result: string | null; error: string | null };
-const statusLabel = (value: string) => ({ timeout: t("Таймаут", "Timeout"), running: t("В работе", "Running"), completed: t("Завершено", "Completed"), failed: t("Ошибка", "Failed"), canceled: t("Отменено", "Canceled"), interrupted: t("Прервано", "Interrupted"), paused: t("Пауза", "Paused"), skipped: t("Пропущено", "Skipped"), imported: t("Перенесено", "Imported") }[value] || value);
+export const statusLabel = (value: string) => ({ timeout: t("Таймаут", "Timeout"), running: t("В работе", "Running"), completed: t("Завершено", "Completed"), failed: t("Ошибка", "Failed"), canceled: t("Отменено", "Canceled"), interrupted: t("Прервано", "Interrupted"), paused: t("Пауза", "Paused"), skipped: t("Пропущено", "Skipped"), imported: t("Перенесено", "Imported") }[value] || value);
 
 export function RunHistory({ project }: { project: string }) {
   const [runs, setRuns] = useState<Run[]>([]), [selected, setSelected] = useState<Run | null>(null);

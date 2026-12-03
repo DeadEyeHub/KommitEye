@@ -1506,7 +1506,7 @@ public partial class MainWindow : Window
             : reviewed.AllFilesExcluded
             ? Localization.Text("All files excluded; no model request.", "Все файлы исключены; без запроса к модели.")
             : reviewed.NeedsVerificationCount > 0
-            ? Localization.Format("Confirmed: {0}, needs verification: {1}.", "Подтверждено: {0}, требует проверки: {1}.",
+            ? Localization.Format("Confirmed: {0}, possible: {1}.", "Подтверждено: {0}, возможно: {1}.",
                 reviewed.FindingCount, reviewed.NeedsVerificationCount)
             : reviewed.HasUnstructuredResponse
                 ? Localization.Text("Unstructured response; inspect the report.", "Неструктурированный ответ; проверьте отчет.")

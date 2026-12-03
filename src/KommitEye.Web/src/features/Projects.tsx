@@ -4,6 +4,7 @@ import { RepositoryConnection } from "./RepositoryConnection";
 import { BranchSelect } from "./BranchSelect";
 import { CommitPicker } from "./CommitPicker";
 import { LogView } from "./LogView";
+import { HumanJournal } from "./HumanJournal";
 import { ProjectLog } from "./ProjectLog";
 import {
   t,
@@ -36,6 +37,7 @@ export function Projects({ tick }: { tick: number }) {
     [selected, setSelected] = useState(""),
     [log, setLog] = useState(""),
     [details, setDetails] = useState(false),
+    [human, setHuman] = useState(false),
     [logProject, setLogProject] = useState<Data | null>(null),
     [usage, setUsage] = useState<Data | null>(null);
   const load = () =>
@@ -50,7 +52,7 @@ export function Projects({ tick }: { tick: number }) {
   }, [tick]);
   useEffect(() => {
     let active = true;
-    if (selected)
+    if (selected && !human)
       api<string>(`/projects/${selected}/log?details=${details}`)
         .then((value) => {
           if (active) setLog(value);
@@ -59,7 +61,7 @@ export function Projects({ tick }: { tick: number }) {
     return () => {
       active = false;
     };
-  }, [selected, details, tick]);
+  }, [selected, details, human, tick]);
   const fields = [
     "pollIntervalSeconds",
     "autoStart",
@@ -298,6 +300,13 @@ export function Projects({ tick }: { tick: number }) {
                               ? t("Остановить", "Stop")
                               : t("Запустить", "Start")}
                           </Action>
+                          {status.submoduleTrustPath && !status.running && status.retrySha && <Action onClick={async () => {
+                            await api(`/projects/${p.projectId}/trust-and-repeat`, { path: status.submoduleTrustPath, requestKey: requestId(), sha: status.retrySha });
+                            await load();
+                          }}>
+                            {t("Доверять подмодулю", "Trust submodule")} {status.submoduleTrustPath}
+                            {" · "}{t("повторить", "retry")} {status.retrySha.slice(0, 8)}
+                          </Action>}
                           <button
                             disabled={status.running}
                             onClick={() =>
@@ -372,16 +381,24 @@ export function Projects({ tick }: { tick: number }) {
               )}</p>
               <div className="section-heading">
                 <h2>{t("Журнал", "Journal")}</h2>
+                <div className="journal-options">
                 <label className="check">
                   <input
                     type="checkbox"
                     checked={details}
+                    disabled={human}
                     onChange={(e) => setDetails(e.target.checked)}
                   />
                   {t("Подробный лог модели", "Detailed model log")}
                 </label>
+                <label className="check">
+                  <input type="checkbox" checked={human} onChange={e => setHuman(e.target.checked)} />
+                  Human-view
+                </label>
+                </div>
               </div>
-              <LogView key={`${selected}:${selection}:${details}`} text={log || t("Событий пока нет.", "No events yet.")} />
+              {human ? <HumanJournal key={selected} project={selected}/> :
+                <LogView key={`${selected}:${selection}:${details}`} text={log || t("Событий пока нет.", "No events yet.")} />}
             </section>
           )}
         </>

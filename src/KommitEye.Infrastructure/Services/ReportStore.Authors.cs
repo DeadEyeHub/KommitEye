@@ -43,7 +43,8 @@ public sealed partial class ReportStore
             CASE WHEN r.failure IS NOT NULL THEN 'failed' WHEN r.empty_diff=1 THEN 'empty'
             WHEN EXISTS(SELECT 1 FROM excluded_reviews e WHERE e.review_id=r.id) THEN 'excluded'
             WHEN EXISTS(SELECT 1 FROM findings f WHERE f.review_id=r.id) THEN 'bug'
-            WHEN r.unstructured_response IS NOT NULL OR r.reviewed_at IS NULL OR EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'unknown' ELSE 'clean' END,
+            WHEN EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'possible'
+            WHEN r.unstructured_response IS NOT NULL OR r.reviewed_at IS NULL THEN 'unknown' ELSE 'clean' END,
             (SELECT count(*) FROM findings f WHERE f.review_id=r.id),
             (SELECT count(*) FROM findings f WHERE f.review_id=r.id AND NOT EXISTS
                 (SELECT 1 FROM author_feedback a WHERE a.review_id=f.review_id AND a.ordinal=f.ordinal AND a.status<>'pending'))

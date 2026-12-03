@@ -18,7 +18,7 @@ public sealed class PacketCheckpoint(string project, string repository, string b
     internal IReadOnlyList<PacketResult> Packets => _state!.Packets;
     internal int FinalBudget => _state!.FinalBudget;
     // Reuse validated packets when the final audit rules change.
-    private const int CurrentFinalVersion = 4;
+    private const int CurrentFinalVersion = 5;
     internal string? FinalReport => _state!.FinalVersion == CurrentFinalVersion ? _state.FinalReport : null;
     internal StreamCursor? Stream => _state!.Stream;
     public bool HasProgress => CompletedPackets > 0;
@@ -41,7 +41,7 @@ public sealed class PacketCheckpoint(string project, string repository, string b
         var limits = profile.Parameters;
         var settings = new { limits.DisableThinking, limits.Temperature, limits.TopP, limits.MaxTokens };
         var streaming = plan.StreamPaths.Length > 0;
-        var fingerprint = streaming ? Fingerprint(4, new { evidence, plan.StreamPaths }, settings) : Fingerprint(3, evidence, settings);
+        var fingerprint = streaming ? Fingerprint(5, new { evidence, plan.StreamPaths }, settings) : Fingerprint(3, evidence, settings);
         if (File.Exists(_path))
         {
             Snapshot saved;

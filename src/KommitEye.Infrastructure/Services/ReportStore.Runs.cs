@@ -10,6 +10,7 @@ public sealed record ReviewRun(long Id, string ProjectId, string Repository, str
     string Model, string Configuration, string StartedAt, string? FinishedAt, string Status, string? Error,
     bool DetailsRetained, bool Legacy, double DurationMs, int Findings)
 {
+    public string? Subject { get; init; }
     public string ShortSha => Sha[..Math.Min(8, Sha.Length)];
     public string StartedLabel => DateTimeOffset.Parse(StartedAt).LocalDateTime.ToString("g");
     public string StatusLabel => Status switch
@@ -27,6 +28,7 @@ public sealed record ReviewRun(long Id, string ProjectId, string Repository, str
     public string DetailsLabel => DetailsRetained ? Localization.Text("Available", "Доступен") : Localization.Text("Expired / cleared", "Удалён");
 }
 public sealed record RunLogEntry(long Id, string Time, string Kind, string? CallId, string Message);
+public sealed record JournalEvent(long Id, string Time, string Kind, string Message, string? CallId, string? Status, double? DurationMs);
 public sealed record ToolCallDetail(string CallId, long RunId, string Tool, string Model, string? ProviderCallId,
     string? RetryOf, string StartedAt, string? FinishedAt, string Status, double DurationMs,
     string Arguments, string? Result, string? Error);
@@ -265,21 +267,28 @@ public sealed partial class ReportStore
         }
     }
 
-    public IReadOnlyList<ReviewRun> Runs(string? project, long? before = null, string? status = null, int limit = 100)
+    public IReadOnlyList<ReviewRun> Runs(string? project, long? before = null, string? status = null, int limit = 100,
+        string? search = null, long? id = null)
     {
         using var db = Open();
         using var command = Command(db, null, """
             SELECT r.id,r.project_id,r.repository,r.branch,r.sha,COALESCE(m.model,''),COALESCE(r.model_key,''),
-                r.started_at,r.finished_at,r.status,r.error,r.details_retained,r.legacy,r.duration_ms,r.findings
+                r.started_at,r.finished_at,r.status,r.error,r.details_retained,r.legacy,r.duration_ms,r.findings,
+                (SELECT subject FROM reviews WHERE run_id=r.id ORDER BY id DESC LIMIT 1) AS commit_title
             FROM review_runs r LEFT JOIN review_models m ON m.key=r.model_key
             WHERE ($project IS NULL OR r.project_id=$project) AND ($before IS NULL OR r.id<$before)
-                AND ($status IS NULL OR r.status=$status) ORDER BY r.id DESC LIMIT $limit
-            """, ("$project", project), ("$before", before), ("$status", status), ("$limit", limit));
+                AND ($status IS NULL OR r.status=$status) AND ($id IS NULL OR r.id=$id)
+                AND ($search='' OR instr(lower(r.sha),lower($search))>0 OR instr(lower(r.branch),lower($search))>0
+                    OR instr(lower(r.repository),lower($search))>0 OR instr(lower(commit_title),lower($search))>0
+                    OR cast(r.id as text)=$search)
+                ORDER BY r.id DESC LIMIT $limit
+            """, ("$project", project), ("$before", before), ("$status", status), ("$limit", limit),
+            ("$search", search?.Trim() ?? ""), ("$id", id));
         using var rows = command.ExecuteReader();
         var runs = new List<ReviewRun>();
         while (rows.Read()) runs.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetString(4),
             rows.GetString(5), rows.GetString(6), rows.GetString(7), rows.IsDBNull(8) ? null : rows.GetString(8), rows.GetString(9),
-            rows.IsDBNull(10) ? null : rows.GetString(10), rows.GetBoolean(11), rows.GetBoolean(12), rows.GetDouble(13), rows.GetInt32(14)));
+            rows.IsDBNull(10) ? null : rows.GetString(10), rows.GetBoolean(11), rows.GetBoolean(12), rows.GetDouble(13), rows.GetInt32(14)) { Subject = rows.IsDBNull(15) ? null : rows.GetString(15) });
         return runs;
     }
 
@@ -308,6 +317,39 @@ public sealed partial class ReportStore
             after = page[^1].Id;
         }
         return text.ToString();
+    }
+
+    public List<JournalEvent>? HumanJournal(string project, long? latest)
+    {
+        using var db = Open();
+        using var command = Command(db, null, """
+            SELECT l.id,l.time,l.kind,CASE WHEN l.kind='tool' THEN t.tool ELSE l.message END,
+                l.call_id,t.status,t.duration_ms
+            FROM review_runs r JOIN run_logs l ON l.run_id=r.id
+            LEFT JOIN tool_calls t ON l.kind='tool' AND t.call_id=l.call_id
+            WHERE r.project_id=$project AND (
+                (l.kind='model' AND (l.message GLOB 'MODEL response |*' OR l.message GLOB 'Confirmed finding *'
+                    OR l.message GLOB 'Finding [0-9]* needs verification:*'))
+                OR (l.kind='tool' AND t.call_id IS NOT NULL AND substr(l.message,1,length(t.tool)+8) <> t.tool || ' started')
+                OR (l.kind='journal' AND (l.message GLOB 'Review * | run=*' OR l.message GLOB 'run=* interrupted:*')))
+            ORDER BY l.id DESC LIMIT 80
+            """, ("$project", project));
+        using var rows = command.ExecuteReader();
+        var entries = new List<JournalEvent>();
+        var characters = 0;
+        while (rows.Read())
+        {
+            if (entries.Count == 0 && rows.GetInt64(0) == latest) return null;
+            var kind = rows.GetString(2);
+            var message = kind == "journal" ? JournalText.ForDisplay(rows.GetString(3)) : rows.GetString(3);
+            entries.Add(new(rows.GetInt64(0), rows.GetString(1), kind, message,
+                rows.IsDBNull(4) ? null : rows.GetString(4), rows.IsDBNull(5) ? null : rows.GetString(5),
+                rows.IsDBNull(6) ? null : rows.GetDouble(6)));
+            characters += message.Length;
+            if (characters >= 256000) break; // Keep a model response whole, including its JSON.
+        }
+        entries.Reverse();
+        return entries;
     }
 
     public string DetailTail(string? project, long? runId = null)

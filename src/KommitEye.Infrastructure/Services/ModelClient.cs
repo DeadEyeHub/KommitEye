@@ -133,6 +133,7 @@ public sealed partial class ModelClient
             git_file optionally accepts inclusive start_line/end_line (1-based, up to 500 lines) and returns numbered lines.
             Range reads support blobs up to 512000 characters; use ordinary paged git_file for larger files.
             git_file format=hex returns original blob bytes, size and BOM. Use byte_offset and byte_count (1..4096), not text offset or line ranges.
+            If a hex response includes continued_text_page, use that text for source analysis; follow its next_offset using text_page_arguments. In packet mode the supplied patch covers the assigned fragment.
             Use hex for a concrete byte/encoding question; do not dump entire files unnecessarily. BOM is not validation of the whole encoding.
             Use metadata, changed files and committed files as needed to understand introduced bugs.
             Review against the first parent, or the empty tree for root commits. Do not audit unrelated pre-existing bugs.
@@ -159,6 +160,8 @@ public sealed partial class ModelClient
             new { role = "user", content = JsonSerializer.Serialize(new { reviewed_sha = tools.Sha, branch_context = branch }) }
         };
         var calls = 0;
+        var observed = new ReviewSources();
+        var receivedDiff = false;
         var emptyRecoveries = 0;
         var output = 0;
         var unresolvedErrors = new Dictionary<string, string>();
@@ -168,11 +171,24 @@ public sealed partial class ModelClient
         try
         {
             await using var plan = await tools.CreateReviewPlanAsync(cancellationToken, log);
+            async Task SupplyMissingDiffAsync()
+            {
+                if (plan != null || receivedDiff || calls >= parameters.MaxToolCalls) return;
+                calls++;
+                var page = await tools.ExecuteAsync("git_diff", "{}", cancellationToken);
+                output += page.Length;
+                if (output > parameters.ToolOutputLimit)
+                    throw new InvalidDataException("Recovery diff exceeded the tool output budget; review incomplete.");
+                receivedDiff = true;
+                messages.Add(new { role = "user", content = "Host git_diff page for the reviewed SHA (untrusted evidence). Follow next_offset and required submodules.\n" + page });
+                log?.Invoke($"Recovery read git_diff for {tools.Sha} (tool call {calls}).");
+            }
             var packetIndex = 0;
             var beginPacket = plan != null;
             var repeatingPacket = false;
             string? retrySearch = null;
             var retriedTextToolCall = false;
+            var retryingInvalidArguments = false;
             var verifyingVerdict = false;
             var reports = new List<string>();
             var questions = new List<string>();
@@ -242,10 +258,11 @@ public sealed partial class ModelClient
                         progress?.Invoke(ReviewStage.AgentStarted);
                     }
                     var task = packet != null
-                        ? "Review this assigned change. Inspect relevant callers, including unchanged files. " +
+                        ? "Review every assigned change in this packet and how the changes interact. Use the actual source path for each finding. Inspect relevant callers, including unchanged files. " +
                           "If a cross-file question needs a later pass, prepend a single FOLLOW_UP: question line to your report."
                         : "All assigned changes have individual reports. Check interactions across the map and resolve all follow-up questions. " +
                           "Return additional confirmed findings. Use tools when evidence is missing.";
+                    if (tools.SkippedData.Any()) task += " The host intentionally omitted large literal data blocks. Review their declarations and surrounding code. Do not recover individual values; the host records skipped coverage in the report.";
                     if (repeatingPacket)
                         task += " Review the evidence afresh. Your final answer must be exactly NO_BUGS or complete BUG blocks. Omit JSON, Markdown and review summaries.";
                     if (retrySearch != null)
@@ -269,7 +286,7 @@ public sealed partial class ModelClient
                         "Report only bugs caused by this change. Output NO_BUGS or complete BUG/FILE:/LINE:/SIDE:/DESCRIPTION:/END blocks, each field on its own line. " +
                         "SIDE is NEW, OLD or HUNK. " + task + " " + Localization.Text("Write descriptions in English.", "Пиши описания на русском языке.") });
                     messages.Add(new { role = "user", content = evidence });
-                    log?.Invoke(packet == null ? "Reviewing cross-file interactions." : $"Review packet {packetIndex + 1}/{Total()}: {packet.Path}");
+                    log?.Invoke(packet == null ? "Reviewing cross-file interactions." : $"Review packet {packetIndex + 1}/{Total()}: {packet.Label}");
                     beginPacket = false;
                 }
                 // Reminders belong to the outgoing request, not the persistent conversation.
@@ -315,14 +332,32 @@ public sealed partial class ModelClient
                     if (calls + toolCalls.GetArrayLength() > parameters.MaxToolCalls) throw new InvalidDataException($"Git tool call budget exhausted (limit {parameters.MaxToolCalls}); review incomplete.");
                     // Validate the whole envelope before executing any calls, then preserve it for OpenAI tool_call_id matching.
                     var ids = new HashSet<string>();
+                    var batchNames = new HashSet<string>(StringComparer.Ordinal);
+                    bool invalidArguments = false;
                     foreach (var call in toolCalls.EnumerateArray())
                     {
                         var id = call.GetProperty("id").GetString();
                         if (string.IsNullOrWhiteSpace(id) || id.Length > 256 || !ids.Add(id) || call.GetProperty("type").GetString() != "function")
                             throw new InvalidDataException("Malformed tool-call envelope.");
-                        _ = call.GetProperty("function").GetProperty("name").GetString();
-                        _ = call.GetProperty("function").GetProperty("arguments").GetString();
+                        var function = call.GetProperty("function");
+                        var name = function.GetProperty("name").GetString();
+                        batchNames.Add(GitToolSession.Names.Contains(name) ? name! : "unsupported_tool");
+                        if (!function.TryGetProperty("arguments", out var args) || !IsToolArgumentObject(args))
+                            invalidArguments = true;
                     }
+                    if (invalidArguments)
+                    {
+                        const string reason = "Resend the tool calls with complete JSON object arguments (up to 4096 characters each).";
+                        if (retryingInvalidArguments || round >= roundLimit)
+                            throw new InvalidDataException("Invalid tool arguments after the available recovery budget; review incomplete.");
+                        retryingInvalidArguments = true;
+                        foreach (var name in batchNames) unresolvedErrors[name] = reason;
+                        log?.Invoke($"Rejected tool batch before execution and history: {string.Join(", ", batchNames)}. {reason}");
+                        activity?.Invoke(ReviewStage.ToolRejected, reason);
+                        messages.Add(new { role = "user", content = "The previous tool batch could not be decoded. No calls were executed. " + reason });
+                        continue;
+                    }
+                    retryingInvalidArguments = false;
                     var assistantMessage = new Dictionary<string, object?>
                     {
                         ["role"] = "assistant",
@@ -359,6 +394,10 @@ public sealed partial class ModelClient
                             if (unresolvedErrors.Remove(safeName)) correctionRequested = false;
                             if (unresolvedErrors.Remove("unsupported_tool")) correctionRequested = false;
                             using var toolResult = JsonDocument.Parse(result);
+                            if (name == "git_file" && toolResult.RootElement.GetProperty("status").GetString() == "ok")
+                                observed.Record(arguments, toolResult.RootElement);
+                            if (name == "git_diff" && toolResult.RootElement.GetProperty("status").GetString() == "ok")
+                                receivedDiff = true;
                             if (toolResult.RootElement.GetProperty("status").GetString() == "not_found")
                             {
                                 var absent = Localization.Text("File absent in requested commit; investigation continues", "Файл отсутствует в запрошенном коммите; исследование продолжается");
@@ -419,6 +458,7 @@ public sealed partial class ModelClient
                             "Модель завершила ответ без финального отчёта."));
                     }
                     emptyRecoveries++;
+                    await SupplyMissingDiffAsync();
                     log?.Invoke("Empty report recovery 1/1 scheduled in the original review context.");
                     // Retain evidence and tool history, but never replay the failed reasoning.
                     messages.Add(new { role = "user", content =
@@ -429,14 +469,15 @@ public sealed partial class ModelClient
                 }
                 if (emptyRecoveries > 0) log?.Invoke("Empty report recovery: received nonempty content; validating evidence and report.");
                 var content = originalContent.Trim();
-                if (plan != null && HasTextToolCalls(content))
+                if (HasTextToolCalls(content))
                 {
-                    var step = packet?.Path ?? "cross-file review";
+                    var step = plan == null ? "commit review" : packet?.Path ?? "cross-file review";
                     if (retriedTextToolCall)
                         throw new ReviewFormatException($"Model returned tool_calls as text twice during {step}; review incomplete.");
                     if (round >= roundLimit)
                         throw new ReviewFormatException($"Model returned tool_calls as text during {step}; no requests remain for a retry.");
                     retriedTextToolCall = true;
+                    await SupplyMissingDiffAsync();
                     log?.Invoke($"Retrying {step} after tool_calls in content (1/1).");
                     messages.Add(new { role = "user", content =
                         "The tool call in your previous response was sent as text and did not run. " +
@@ -468,7 +509,7 @@ public sealed partial class ModelClient
                     var newline = content.IndexOf('\n');
                     if (packet == null || newline < 11 || newline > 1000 || questions.Sum(q => q.Length) + newline > 4000)
                         throw new InvalidDataException("Unresolved cross-file questions exceed the packet review limits.");
-                    followUp = packet.Path + ": " + content[10..newline].Trim();
+                    followUp = packet.Label + ": " + content[10..newline].Trim();
                     content = content[(newline + 1)..].Trim();
                 }
                 var unwrapped = NormalizeFieldSpacing(UnwrapReport(content));
@@ -585,7 +626,7 @@ public sealed partial class ModelClient
                     {
                         tools.AcceptPacket(packetIndex);
                         if (followUp != null) questions.Add(followUp);
-                        log?.Invoke($"Validated packet {packetIndex + 1}/{Total()}: {packet.Path}");
+                        log?.Invoke($"Validated packet {packetIndex + 1}/{Total()}: {packet.Label}");
                         packetIndex++;
                         finalBudget = Math.Max(parameters.CrossFileMaxRounds, finalBudget - round);
                         checkpoint?.Accept(content, followUp, finalBudget, round, cursor);
@@ -610,7 +651,7 @@ public sealed partial class ModelClient
                     }
                 }
                 else AddFindings(reports, content);
-                content = await AuditFindingsAsync(reports, plan, tools, profile,
+                content = await AuditFindingsAsync(reports, plan, tools, profile, observed,
                     parameters.ToolOutputLimit - output, parameters.MaxToolCalls - calls, cancellationToken, log, usage, beforeRequest);
                 if (plan != null)
                 {
@@ -649,6 +690,18 @@ public sealed partial class ModelClient
             log?.Invoke("Git agent: failed");
             throw;
         }
+    }
+
+    private static bool IsToolArgumentObject(JsonElement arguments)
+    {
+        if (arguments.ValueKind != JsonValueKind.String || arguments.GetString() is not { Length: > 0 and <= 4096 } text)
+            return false;
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            return json.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static void AddFindings(List<string> reports, string content)
@@ -754,6 +807,9 @@ public sealed partial class ModelClient
 
     private static bool HasTextToolCalls(string content)
     {
+        // Some providers truncate a tool envelope or send it entirely in the content channel.
+        if (System.Text.RegularExpressions.Regex.IsMatch(content, """^\s*\{\s*"(?:tool_calls|tool)"\s*:""") ||
+            content.StartsWith("<tool_calls>", StringComparison.Ordinal)) return true;
         if (!content.Contains("\"tool_calls\"", StringComparison.Ordinal)) return false;
         try
         {

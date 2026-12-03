@@ -42,7 +42,7 @@ export function CommitPicker({ project, onReview, onStart }: {
       <input className="commit-search" type="search" aria-label={t("Поиск коммита", "Find commit")}
         placeholder={t("Часть SHA или названия коммита", "Part of SHA or commit title")}
         value={query} onChange={e => { setQuery(e.target.value); setSelected(""); }} />
-      <Action disabled={!sha} onClick={() => onReview(sha)}>{t("Проверить коммит", "Review commit")}</Action>
+      <Action disabled={!sha} onClick={() => onReview(sha)}>{t("Проверить коммит", "Review commit")} {sha.slice(0, 8)}</Action>
       {sha ? <a className="download-button" href={`/api/v1/projects/${encodeURIComponent(project)}/commits/${encodeURIComponent(sha)}/diff`} download>{t("Скачать diff", "Download diff")}</a>
         : <button disabled title={t("Выберите коммит или введите SHA", "Select a commit or enter a SHA")}>{t("Скачать diff", "Download diff")}</button>}
       <button disabled={loading || !session?.history.hasMore} onClick={() => void load(error && query.trim() ? Math.max(500, commits.length + 100) : commits.length + 100)}>

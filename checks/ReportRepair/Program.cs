@@ -12,6 +12,7 @@ Directory.CreateDirectory(repo);
 await Git("init", "-b", "main");
 await Git("config", "user.name", "Fixture");
 await Git("config", "user.email", "fixture@example.invalid");
+await File.WriteAllTextAsync(Path.Combine(repo, "contract.txt"), "CheckCount(count) throws if count == 0.\n");
 await File.WriteAllTextAsync(Path.Combine(repo, "file.txt"), "first\nsecond\n");
 await Git("add", ".");
 await Git("commit", "-m", "Repair fixture");
@@ -110,6 +111,28 @@ using (var http = new HttpClient(failedHandler))
 }
 
 await EmptyResponseChecks.RunAsync(repo, sha, finding);
+
+var longLine = new string('a', GitToolSession.PageSize) + new string('b', 500);
+await File.WriteAllTextAsync(Path.Combine(repo, "table.txt"), longLine);
+await Git("add", "table.txt");
+await Git("commit", "-m", "Long text");
+using (var tools = await GitToolSession.CreateAsync(repo, await Git("rev-parse", "HEAD"), default))
+{
+    var page = await tools.ExecuteAsync("git_file", """{"path":"table.txt"}""", default);
+    using var first = JsonDocument.Parse(page);
+    Check(first.RootElement.GetProperty("next_offset").GetInt32() == GitToolSession.PageSize, "text page incomplete");
+    for (var i = 0; i < 3; i++)
+    {
+        using var sample = JsonDocument.Parse(await tools.ExecuteAsync("git_file",
+            JsonSerializer.Serialize(new { path = "table.txt", format = "hex", byte_count = 1, byte_offset = i }), default));
+        Check(sample.RootElement.GetProperty("hex").GetString() == "61", "requested byte preserved");
+        var continued = sample.RootElement.TryGetProperty("continued_text_page", out var next);
+        Check(continued == (i == 2), "repeated hex reads trigger text continuation");
+        if (continued) Check(next.GetProperty("content").GetString() == new string('b', 500) &&
+            next.GetProperty("next_offset").ValueKind == JsonValueKind.Null, "continued from exact text cursor");
+    }
+}
+Console.WriteLine("PASS: hex samples preserve bytes and continue paged text");
 
 async Task<string> Git(params string[] args)
 {

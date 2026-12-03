@@ -139,7 +139,7 @@ public sealed partial class GitToolSession
         _streamPending = false;
     }
 
-    private async IAsyncEnumerable<(string Patch, bool Last)> ReadPatchAsync(string path, [EnumeratorCancellation] CancellationToken token)
+    private async IAsyncEnumerable<(string Patch, bool Last)> ReadRawPatchAsync(string path, [EnumeratorCancellation] CancellationToken token)
     {
         var info = GitService.CreateStartInfo(_repository, null, [.. DiffArguments(false), path], localRead: true);
         info.StandardOutputEncoding = Encoding.UTF8;

@@ -177,17 +177,33 @@ api.MapPost("/projects/{id}/start", async (string id, StartRequest request, Proj
     Results.Accepted(value: await coordinator.StartAsync(id, null, request.RequestKey, manualStart: true, resetSkipCounter: request.ResetSkipCounter)));
 api.MapGet("/projects/{id}/start-info", async (string id, ProjectCoordinator coordinator, CancellationToken token) =>
     new { consecutiveSkips = await coordinator.GetStartSkipCountAsync(id, token) });
+api.MapPost("/projects/{id}/trust-and-repeat", async (string id, TrustRepeatRequest request, ProjectCoordinator coordinator, CancellationToken token) =>
+    Results.Accepted(value: await coordinator.TrustAndRepeatAsync(id, request.Path, request.Sha, request.RequestKey, token)));
 api.MapPost("/projects/{id}/reviews", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
     Results.Accepted(value: await coordinator.StartAsync(id, request.Sha ?? throw new ArgumentException("SHA required."), request.RequestKey)));
 api.MapPost("/projects/{id}/reviews/all-branches", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
     Results.Accepted(value: await coordinator.StartAsync(id, null, request.RequestKey, allBranches: true)));
 api.MapPost("/projects/{id}/stop", async (string id, ProjectCoordinator coordinator) => { await coordinator.StopAsync(id); return Results.Ok(); });
 api.MapGet("/projects/{id}/log", (string id, bool? details, bool? legacy, ProjectCoordinator coordinator) => Results.Text(coordinator.Log(id, details == true, legacy == true)));
+api.MapGet("/projects/{id}/log/human", (string id, long? latest, ReportStore store) =>
+    store.HumanJournal(id, latest) is { } entries ? Results.Ok(entries) : Results.NoContent());
 api.MapPost("/projects/{id}/log/clear", (string id, bool? details, ProjectCoordinator coordinator) => { coordinator.ClearLog(id, details == true); return Results.Ok(); });
 api.MapGet("/jobs", (JobStore jobs) => jobs.List().Take(200));
 api.MapGet("/jobs/{id}", (string id, JobStore jobs) => jobs.List().FirstOrDefault(j => j.Id == id) is { } job ? Results.Ok(job) : Results.NotFound());
 api.MapGet("/reports", (ReportWriter reports) => reports.List());
 api.MapGet("/review-runs", (string? project, long? before, ReportStore store) => store.Runs(project, before));
+api.MapGet("/diagnostics/runs", (long? before, string? search, string? status, ReportStore store) =>
+    store.Runs(null, before, status, limit: 26, search: search));
+api.MapGet("/diagnostics/runs/{id:long}", (long id, ReportStore store) =>
+    store.StatisticsForRun(id) is { } stats ? Results.Ok(stats) : Results.NotFound());
+api.MapGet("/diagnostics/runs/{id:long}/calls", (long id, long? after, string? tool, ReportStore store) =>
+    store.DiagnosticCalls(id, after ?? 0, tool));
+api.MapGet("/diagnostics/runs/{id:long}/responses", (long id, long? after, ReportStore store) =>
+    store.DiagnosticResponses(id, after ?? 0));
+api.MapGet("/diagnostics/runs/{id:long}/responses/{entry:long}", (long id, long entry, ReportStore store) =>
+    store.ReadResponse(id, entry) is { } response ? Results.Ok(response) : Results.NotFound());
+api.MapGet("/diagnostics/calls/{call}", (string call, ReportStore store) =>
+    store.InspectCall(call) is { } detail ? Results.Ok(detail) : Results.NotFound());
 api.MapGet("/diagnostics/log", (string? project, ReportStore store, HttpContext context) =>
     Results.Stream(stream => store.WriteRetainedLogAsync(stream, project, context.RequestAborted),
         "text/plain; charset=utf-8", fileDownloadName: "kommiteye-full.log"));
@@ -206,6 +222,12 @@ api.MapGet("/report-entries", (string? q, string? sort, bool? descending, int? o
 {
     try { return Results.Ok(reports.Browse(q, sort ?? "saved", descending ?? true, offset ?? 0, limit ?? 50, report, outcome, archives == true)); }
     catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
+});
+api.MapPost("/report-entries/{id:long}/repeat", async (long id, StartRequest request, ReportStore store, ProjectCoordinator coordinator, CancellationToken token) =>
+{
+    var target = store.GetRepeatTarget(id) ?? throw new KeyNotFoundException("Original review run unavailable.");
+    return Results.Accepted(value: await coordinator.StartAsync(target.Project, target.Sha, request.RequestKey, token,
+        expectedRepository: target.Repository, reviewBranch: target.Branch));
 });
 api.MapGet("/report-entries/{id:long}/log", async (long id, ReportStore store, HttpContext context) =>
 {
@@ -288,6 +310,7 @@ public sealed class EventsHub : Hub;
 public sealed record LoginRequest(string Password);
 public sealed record ProjectUpdate(long Revision, AppSettings Settings);
 public sealed record ProjectDelete(long Revision);
+public sealed record TrustRepeatRequest(string Path, string Sha, string RequestKey);
 public sealed record StartRequest(string RequestKey, string? Sha, bool ResetSkipCounter = false);
 public sealed record OAuthRequest(string Configuration);
 public sealed record RepositoryRequest(string Path);

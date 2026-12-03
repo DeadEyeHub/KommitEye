@@ -43,6 +43,7 @@ public sealed class ReviewResult
     public string RepositoryIdentity { get; set; } = "";
     public string AuthorEmail { get; set; } = "";
     public List<Finding> Findings { get; } = [];
+    public List<string> SkippedData { get; } = [];
     public List<Finding> NeedsVerification { get; } = [];
     public string? UnstructuredResponse { get; set; }
     public bool EmptyDiff { get; set; }

@@ -22,7 +22,7 @@ function App() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const params = new URLSearchParams(location.search);
-  const [tab, setTab] = useState(params.has("diagnostic") ? "diagnostics" : (params.has("review") || params.has("run")) ? "reports" : "projects"),
+  const [tab, setTab] = useState(params.has("diagnostic") || params.has("trace") ? "diagnostics" : (params.has("review") || params.has("run")) ? "reports" : "projects"),
     [connection, setConnection] = useState("connecting"),
     [info, setInfo] = useState<Data>({}),
     [tick, setTick] = useState(0),

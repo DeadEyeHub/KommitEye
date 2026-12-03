@@ -36,6 +36,7 @@ const outcomeLabel = (value: string) =>
     empty: t("Нет изменений", "Empty diff"),
     excluded: t("Все файлы исключены", "All files excluded"),
     failed: t("Проверка не выполнена", "Review failed"),
+    possible: t("Возможно", "Possible"),
     unknown: t("Результат не определён", "Unknown result"),
   })[value] || value;
 

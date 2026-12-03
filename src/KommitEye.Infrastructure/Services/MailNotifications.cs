@@ -244,7 +244,7 @@ public sealed partial class MailNotifications : IAsyncDisposable
         {
             if (LoadError is not null) { _log(LoadError); return; }
             if (!_settings.Enabled) { _log("Mail: notifications disabled; skipped: " + review.Sha); return; }
-            if (!review.Failed && (review.FindingCount == 0 || review.EmptyDiff) && !_settings.SendWithoutBugs)
+            if (!review.Failed && (review.FindingCount == 0 && review.NeedsVerificationCount == 0 || review.EmptyDiff) && !_settings.SendWithoutBugs)
             { _log("Mail: no findings; clean-review notifications disabled; skipped: " + review.Sha); return; }
             try
             {
@@ -270,7 +270,7 @@ public sealed partial class MailNotifications : IAsyncDisposable
                 var job = new MailJob { Key = key, MessageId = MimeKit.Utils.MimeUtils.GenerateMessageId(),
                     Provider = _settings.Provider, AccountId = _settings.AccountId,
                     AttachmentFormat = _settings.AttachmentFormat,
-                    Subject = Clean($"[KommitEye] {Path.GetFileName(review.RepositoryPath)} / {review.BranchRef} / {review.Sha[..Math.Min(8, review.Sha.Length)]} — " + (review.Failed ? "review failed" : $"bugs: {review.FindingCount}")),
+                    Subject = Clean($"[KommitEye] {Path.GetFileName(review.RepositoryPath)} / {review.BranchRef} / {review.Sha[..Math.Min(8, review.Sha.Length)]} — " + (review.Failed ? "review failed" : review.NeedsVerificationCount > 0 ? $"bugs: {review.FindingCount}, possible: {review.NeedsVerificationCount}" : $"bugs: {review.FindingCount}")),
                     Report = review.ReportMarkdown, From = _settings.From, Recipients = string.Join(";", recipients.Select(r => r.ToString())), NextAttempt = _now() };
                 _jobs.Add(job);
                 try { Save(_queuePath, _jobs); } catch { _jobs.Remove(job); throw; }

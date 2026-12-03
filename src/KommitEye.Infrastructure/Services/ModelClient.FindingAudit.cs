@@ -13,6 +13,61 @@ public sealed partial class ModelClient
         string? Quote, string? Condition, string? Consequence, bool? Contradicted, int? DuplicateOf,
         string? ExpectedBom, string? ExpectedEndings);
     private sealed record SourceExcerpt(string File, string Side, string? Commit, string Status, Dictionary<int, string> Lines);
+    // Retain bounded, numbered context from actual reads for later independent verification.
+    private sealed class ReviewSources
+    {
+        private readonly List<SourceExcerpt> _reads = [];
+
+        public void Record(string arguments, JsonElement result)
+        {
+            if (result.TryGetProperty("condensed", out _) || !result.TryGetProperty("content", out var body) || body.GetString() is not { } text ||
+                result.GetProperty("offset").GetInt32() != 0 || text.Contains('\0')) return;
+            using var json = JsonDocument.Parse(arguments);
+            var args = json.RootElement;
+            var file = args.GetProperty("path").GetString()!;
+            if (args.TryGetProperty("submodule", out var module)) file = module.GetString() + "/" + file;
+            var sha = result.GetProperty("commit").GetString();
+            var side = result.GetProperty("side").GetString()!;
+            var numbered = args.TryGetProperty("start_line", out var first);
+            var number = numbered ? first.GetInt32() : 1;
+            var lines = new Dictionary<int, string>();
+            var complete = result.GetProperty("next_offset").ValueKind == JsonValueKind.Null;
+            var parts = text.Split('\n');
+            for (var i = 0; i < Math.Min(120, parts.Length); i++, number++)
+            {
+                if (i == parts.Length - 1 && (!complete || parts[i].Length == 0)) break;
+                var line = parts[i].TrimEnd('\r');
+                if (numbered)
+                {
+                    var prefix = number + ": ";
+                    if (!line.StartsWith(prefix, StringComparison.Ordinal)) break;
+                    line = line[prefix.Length..];
+                }
+                if (line.Length <= 500) lines[number] = line;
+            }
+            if (lines.Count == 0) return;
+            if (_reads.Count == 48) _reads.RemoveAt(0);
+            _reads.Add(new(file, side, sha, "ok", lines));
+        }
+
+        public IEnumerable<SourceExcerpt> Related(AuditCandidate item)
+        {
+            var names = Regex.Matches(item.Original.Description, @"[A-Za-z_][A-Za-z_0-9]{3,}")
+                .Select(m => m.Value).Where(n => n.Any(char.IsUpper) || n.Contains('_')).Distinct().Take(32).ToArray();
+            if (names.Length == 0) yield break;
+            var selected = new HashSet<(string, string)>();
+            foreach (var source in _reads.AsEnumerable().Reverse().OrderByDescending(s => s.Side == "NEW"))
+            {
+                if (source.File == item.Original.File || selected.Contains((source.File, source.Side))) continue;
+                var match = source.Lines.FirstOrDefault(l => names.Any(n => l.Value.Contains(n, StringComparison.Ordinal)));
+                if (match.Key == 0) continue;
+                selected.Add((source.File, source.Side));
+                yield return source with { Lines = source.Lines.Where(l => Math.Abs(l.Key - match.Key) <= 4).ToDictionary() };
+                if (selected.Count == 3) yield break;
+            }
+        }
+    }
+
     private sealed class AuditCandidate(int id, string report)
     {
         public int Id { get; } = id;
@@ -55,7 +110,7 @@ public sealed partial class ModelClient
         """;
 
     private async Task<string> AuditFindingsAsync(List<string> reports, CommitReviewPlan? plan, GitToolSession tools,
-        ModelProfile profile, int outputLeft, int callsLeft, CancellationToken token,
+        ModelProfile profile, ReviewSources observed, int outputLeft, int callsLeft, CancellationToken token,
         Action<string>? log, Action<TokenUsage?>? usage, Action? beforeRequest)
     {
         var items = reports.Distinct(StringComparer.Ordinal).Select((block, i) => new AuditCandidate(i + 1, block)).ToList();
@@ -103,8 +158,9 @@ public sealed partial class ModelClient
 
         foreach (var item in items)
         {
-            item.References = plan?.Packets.FirstOrDefault(p => p.Path == item.Original.File)?.References;
+            item.References = plan?.Packets.FirstOrDefault(p => p.Covers(item.Original.File))?.References;
             var f = item.Original;
+            item.Sources.AddRange(observed.Related(item));
             await ReadAsync(item, f.File, "NEW", f.Line ?? 1);
             await ReadAsync(item, f.File, "OLD", f.Line ?? 1);
         }
@@ -133,7 +189,7 @@ public sealed partial class ModelClient
             {
                 var matches = decisions.Where(d => d != null && d.Id == item.Id).Take(2).ToArray();
                 if (matches.Length != 1)
-                { item.Reason ??= "Expected exactly one decision for this candidate."; continue; }
+                { item.Reason = $"Return only a JSON array with exactly one decision for id {item.Id}. Put explanations inside the evidence field."; continue; }
                 var d = matches[0];
                 if (d.Action == "correct") d = d with { Action = "keep" }; // Legacy confirmation verb.
                 var hasEvidence = !string.IsNullOrWhiteSpace(d.Evidence);
@@ -147,8 +203,8 @@ public sealed partial class ModelClient
                     var target = items.FirstOrDefault(i => i.Id == d.DuplicateOf && i.Id != d.Id);
                     if (target == null)
                     { item.Reason = "Missing or invalid duplicate target."; continue; }
-                    if (!hasEvidence && !item.SameSourceLine(target.Original))
-                    { item.Reason = "A duplicate at a different location needs supporting evidence."; continue; }
+                    if (!hasEvidence && (!item.SameSourceLine(target.Original) || item.Original.Description != target.Original.Description))
+                    { item.Reason = "Explain the shared cause and consequence, or evaluate these findings separately."; continue; }
                     item.Outcome = "duplicate";
                     item.DuplicateOf = target.Id;
                     item.DuplicateNeedsSameLocation = !hasEvidence;
@@ -207,10 +263,7 @@ public sealed partial class ModelClient
         foreach (var item in items)
         {
             if (item.ConfirmedBlock != null) final.Add(item.ConfirmedBlock);
-            else if (item.Outcome == "unsupported")
-                log?.Invoke($"Finding {item.Id} withdrawn: {item.Reason}");
-            else if (item.Outcome == "duplicate" && items.Any(i => i.Id == item.DuplicateOf && i.ConfirmedBlock != null &&
-                (!item.DuplicateNeedsSameLocation || item.SameSourceLine(ReviewParser.Parse(i.ConfirmedBlock).Findings.Single()))))
+            else if (HasDuplicateRepresentative(item))
                 log?.Invoke($"Finding {item.Id} merged with {item.DuplicateOf}: {item.Reason}");
             else
             {
@@ -221,5 +274,22 @@ public sealed partial class ModelClient
             }
         }
         return final.Count == 0 ? "NO_BUGS" : string.Join("\n\n", final.Distinct(StringComparer.Ordinal));
+
+        bool HasDuplicateRepresentative(AuditCandidate item)
+        {
+            var chain = new List<int>();
+            var current = item;
+            while (current.Outcome == "duplicate")
+            {
+                var cycle = chain.IndexOf(current.Id);
+                if (cycle >= 0) return item.Id != chain.Skip(cycle).Min();
+                chain.Add(current.Id);
+                var target = items.FirstOrDefault(i => i.Id == current.DuplicateOf);
+                if (target == null || current.DuplicateNeedsSameLocation && !current.SameSourceLine(target.Original))
+                    return current.Id != item.Id;
+                current = target;
+            }
+            return current.Id != item.Id;
+        }
     }
 }

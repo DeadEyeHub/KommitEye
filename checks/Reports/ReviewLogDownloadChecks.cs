@@ -38,6 +38,10 @@ static class ReviewLogDownloadChecks
         Check(versions.Count == 2 && versions.All(r => r.FullLogAvailable) &&
             versions.Single(r => r.Id == firstReport.Id).Archived, "current and archived reports expose their own retained log availability");
 
+        Check(versions.All(v => store.GetRepeatTarget(v.Id) is { } target && target.Project == "project" &&
+            target.Sha == sha && target.Branch == "main" && target.Repository == v.Repository),
+            "archived and current reruns use the immutable report target");
+
         async Task<(bool Found, string Text)> Export(long reportId)
         {
             using var output = new MemoryStream();

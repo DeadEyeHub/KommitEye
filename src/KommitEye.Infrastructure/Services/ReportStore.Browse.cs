@@ -29,6 +29,18 @@ public sealed record ReviewReportPage(IReadOnlyList<ReviewReportEntry> Items, lo
 
 public sealed partial class ReportStore
 {
+    public (string Project, string Repository, string Branch, string Sha)? GetRepeatTarget(long reviewId)
+    {
+        using var db = Open();
+        using var command = Command(db, null, """
+            SELECT rr.project_id,rr.repository,rr.branch,r.commit_sha
+            FROM reviews r JOIN review_runs rr ON rr.id=r.run_id AND rr.sha=r.commit_sha
+            WHERE r.id=$id AND rr.legacy=0
+            """, ("$id", reviewId));
+        using var row = command.ExecuteReader();
+        return row.Read() ? (row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3)) : null;
+    }
+
     // Legacy text stays unchanged. Only recognizable metadata is extracted for browsing.
     private static string? LegacyField(string markdown, string field)
     {
@@ -60,7 +72,7 @@ public sealed partial class ReportStore
         query = query?.Trim() ?? "";
         if (query.Length > 500) throw new ArgumentException("Search is limited to 500 characters.");
         if (offset < 0 || limit is < 1 or > 200) throw new ArgumentException("Invalid report page.");
-        if (outcome is not (null or "" or "bug" or "clean" or "failed" or "skipped" or "unknown" or "empty" or "excluded"))
+        if (outcome is not (null or "" or "bug" or "clean" or "failed" or "skipped" or "unknown" or "possible" or "empty" or "excluded"))
             throw new ArgumentException("Unknown report outcome.");
         var order = sort switch
         {
@@ -104,7 +116,8 @@ public sealed partial class ReportStore
                         WHEN r.empty_diff=1 THEN 'empty'
                         WHEN EXISTS(SELECT 1 FROM excluded_reviews e WHERE e.review_id=r.id) THEN 'excluded'
                         WHEN EXISTS(SELECT 1 FROM findings f WHERE f.review_id=r.id) THEN 'bug'
-                        WHEN r.unstructured_response IS NOT NULL OR EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'unknown'
+                        WHEN EXISTS(SELECT 1 FROM pending_review_checks p WHERE p.review_id=r.id) THEN 'possible'
+                        WHEN r.unstructured_response IS NOT NULL THEN 'unknown'
                         ELSE 'clean'
                     END AS outcome
                 FROM reviews r JOIN report_groups g ON g.id=r.group_id
@@ -146,6 +159,7 @@ public sealed partial class ReportStore
     {
         var result = LegacyField(markdown, "result")?.Trim();
         if (result is null) return "unknown";
+        if (result.StartsWith("Possible (", StringComparison.OrdinalIgnoreCase) || result.StartsWith("Возможно (", StringComparison.OrdinalIgnoreCase)) return "possible";
         if (result.Equals("all files excluded; no model request", StringComparison.OrdinalIgnoreCase) ||
             result.Equals("все файлы исключены; запрос к модели не выполнялся", StringComparison.OrdinalIgnoreCase)) return "excluded";
         if (result.StartsWith("review failed; skipped:", StringComparison.OrdinalIgnoreCase) ||

@@ -49,6 +49,14 @@ public static class ReportRenderer
             text.AppendLine().AppendLine(Localization.Text("The result applies only to files included in the review.", "Результат относится только к файлам, включённым в проверку.")).AppendLine();
         }
 
+        if (result.SkippedData.Count > 0)
+        {
+            text.AppendLine(Localization.Text("### Repetitive data skipped", "### Однотипные данные пропущены")).AppendLine();
+            text.AppendLine(Localization.Text("Individual values were not reviewed.", "Значения по отдельности не проверялись.")).AppendLine();
+            foreach (var block in result.SkippedData) text.AppendLine($"- {Escape(block)}");
+            text.AppendLine();
+        }
+
         foreach (var finding in result.Findings)
         {
             var line = finding.Line?.ToString() ?? Localization.Text("line unknown", "строка неизвестна");
@@ -65,7 +73,7 @@ public static class ReportRenderer
 
         if (result.NeedsVerification.Count > 0)
         {
-            text.AppendLine(Localization.Text("### Needs verification", "### Требует проверки")).AppendLine();
+            text.AppendLine(Localization.Text("### Possible", "### Возможно")).AppendLine();
             foreach (var item in result.NeedsVerification)
                 text.AppendLine($"- `{Escape(item.File)}:{item.Line} ({Escape(item.Side)})` — {Escape(item.Description)}");
             text.AppendLine();
@@ -99,8 +107,10 @@ public static class ReportRenderer
             return Localization.Text("empty diff; no model request", "пустой diff; запрос к модели не выполнялся");
         if (result.AllFilesExcluded)
             return Localization.Text("all files excluded; no model request", "все файлы исключены; запрос к модели не выполнялся");
+        if (result.NeedsVerification.Count > 0 && result.Findings.Count == 0)
+            return Localization.Format("Possible ({0})", "Возможно ({0})", result.NeedsVerification.Count);
         if (result.NeedsVerification.Count > 0)
-            return Localization.Format("confirmed: {0}, needs verification: {1}", "подтверждено: {0}, требует проверки: {1}",
+            return Localization.Format("confirmed: {0}, possible: {1}", "подтверждено: {0}, возможно: {1}",
                 result.Findings.Count, result.NeedsVerification.Count);
         if (result.Findings.Count > 0)
             return Localization.Format(

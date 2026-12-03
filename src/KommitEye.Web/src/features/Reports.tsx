@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { t, Heading, Modal } from "../ui";
+import { t, Heading, Modal, Action, requestId } from "../ui";
 
 import { AuthorReviewView } from "./AuthorPortal";
 
@@ -17,7 +17,7 @@ const pageSize = 50;
 const outcomeLabel = (value: string) => ({
   bug: t("Баг", "Bug"), clean: t("Не баг", "No bug"), failed: t("Ошибка проверки", "Review failed"),
   skipped: t("Пропущен — проверка не завершена", "Skipped — review incomplete"),
-  empty: t("Нет изменений", "Empty diff"), unknown: t("Не определено", "Unknown"),
+  possible: t("Возможно", "Possible"), empty: t("Нет изменений", "Empty diff"), unknown: t("Не определено", "Unknown"),
   excluded: t("Все файлы исключены", "All files excluded"),
 }[value] || t("Не определено", "Unknown"));
 
@@ -36,6 +36,7 @@ export function Reports({ tick }: { tick: number }) {
   const [page, setPage] = useState<Page>({ items: [], total: 0, offset: 0, limit: pageSize });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [repeatNotice, setRepeatNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const timer = setTimeout(() => { setSearch(query.trim()); setOffset(0); }, 300);
@@ -84,7 +85,7 @@ export function Reports({ tick }: { tick: number }) {
       <label>{t("Баг / Не баг", "Bug / No bug")}
         <select value={outcome} onChange={e => { setOutcome(e.target.value); setOffset(0); }}>
           <option value="">{t("Все результаты", "All results")}</option>
-          {["bug", "clean", "failed", "skipped", "empty", "excluded", "unknown"].map(value => <option key={value} value={value}>{outcomeLabel(value)}</option>)}
+          {["bug", "possible", "clean", "failed", "skipped", "empty", "excluded", "unknown"].map(value => <option key={value} value={value}>{outcomeLabel(value)}</option>)}
         </select>
       </label>
       <label>{t("Сортировка", "Sort by")}
@@ -113,6 +114,7 @@ export function Reports({ tick }: { tick: number }) {
       <a href={branchUrl + "?download=true"}>Markdown</a>
       <a href={branchUrl + "?format=html&download=true"}>HTML</a>
     </div>}
+    {repeatNotice && <p role="status">{repeatNotice}</p>}
     {error && <p className="error" role="alert">{error} <button onClick={() => setRefresh(v => v + 1)}>{t("Повторить", "Retry")}</button></p>}
     <p role="status" className="report-status">{loading ? t("Загрузка отчётов…", "Loading reports…") : error ? "" : t("Найдено проверок: ", "Reviews found: ") + page.total}</p>
     {!loading && !error && page.total === 0 && <p className="empty">{search || outcome ? t("Ничего не найдено. Измените запрос или фильтры.", "No matches. Try another query or filters.") : report ? t("В этом отчёте нет распознанных коммитов. Откройте полный отчёт выше.", "No recognized commits in this report. Open the full report above.") : t("После первой проверки здесь появятся отчёты. Старые отчёты без коммитов доступны в списке веток.", "Reviews appear here after the first check. Older reports without commit entries are available in the branch list.")}</p>}
@@ -138,6 +140,10 @@ export function Reports({ tick }: { tick: number }) {
             <a href={url + "?format=html"} onClick={e => { e.preventDefault(); previewReview(entry); }}>{t("Открыть проверку", "Open review")}</a>
             <a href={url + "?download=true"}>{t("Скачать Markdown", "Download Markdown")}</a>
             <a href={url + "?format=html&download=true"}>{t("Скачать HTML", "Download HTML")}</a>
+            {entry.runId && !entry.migrated && <Action onClick={async () => {
+              await api(`/report-entries/${entry.id}/repeat`, { requestKey: requestId() });
+              setRepeatNotice(t("Запущена проверка ", "Started review of ") + entry.shortSha);
+            }}>{t("Повторить ревью", "Repeat review")} {entry.shortSha}</Action>}
             <ReportLogDownload reviewId={entry.id} available={entry.fullLogAvailable} />
             <button onClick={() => setFeedback(entry.id)}>{t("Ответы автора", "Author responses")}</button>
             <button onClick={() => { setReport(entry.reportName); setOffset(0); }}>{t("Все коммиты ветки", "All branch commits")}</button>

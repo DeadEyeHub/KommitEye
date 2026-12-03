@@ -264,6 +264,11 @@ public static class ModelResponseReader
                 var status = completed && finish is not ("length" or "content_filter") ? "completed" : "incomplete";
                 var block = new StringBuilder($"MODEL response | response_id={localId} | request_id={responseId ?? "unavailable"} | model={model ?? "unavailable"} | status={status}\n");
                 block.AppendLine($"started: {started:O}; finish_reason: {finish ?? "unavailable"}");
+                var measured = capturedUsage.Latest;
+                block.AppendLine("usage: " + JsonSerializer.Serialize(new { usage = measured == null ? null : new {
+                    prompt_tokens = measured.HasInput ? (long?)measured.Input : null,
+                    completion_tokens = measured.HasOutput ? (long?)measured.Output : null, total_tokens = measured.Total
+                } }));
                 if (failure is not null) block.AppendLine("error: " + failure);
                 foreach (var (field, value) in new[] { ("reasoning", reasoning), ("reasoning_content", reasoningContent), ("content", text) })
                     if (value.Length > 0) block.AppendLine().AppendLine(field + ":").Append(value).AppendLine();

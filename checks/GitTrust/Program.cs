@@ -20,6 +20,14 @@ async Task<string> Git(string path, params string[] arguments)
 void Check(bool value, string message) { if (!value) throw new Exception(message); Console.WriteLine("PASS: " + message); }
 await Git(repository, "init", "-b", "main");
 await Git(other, "init", "-b", "main");
+var moduleDir = Path.Combine(repository, "third_party", "dependency");
+Directory.CreateDirectory(moduleDir);
+await Git(moduleDir, "init", "-b", "main");
+await Git(moduleDir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "Pinned dependency");
+var pinned = await Git(moduleDir, "rev-parse", "HEAD");
+await Git(repository, "update-index", "--add", "--cacheinfo", "160000," + pinned + ",third_party/dependency");
+await Git(repository, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Reference dependency");
+var reviewedSha = await Git(repository, "rev-parse", "HEAD");
 var missingProfile = Path.Combine(root, "missing-service-profile", ".gitconfig");
 Environment.SetEnvironmentVariable("KOMMITEYE_DATA_DIR", Path.Combine(root, "service-data"));
 Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
@@ -56,4 +64,13 @@ Check(await Git(repository, "config", "--file", AppPaths.GitTrustConfig, "--get-
 Check(string.Equals(Path.GetFullPath(await Git(repository, "-c", "include.path=" + AppPaths.GitTrustConfig.Replace('\\', '/'), "rev-parse", "--show-toplevel")),
     repository, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal),
     "a fresh Git process can use the persisted trust file");
+using var tools = await GitToolSession.CreateAsync(repository, reviewedSha, default);
+const string moduleQuery = """{"submodule":"third_party/dependency"}""";
+// Connection probes preserve Git's ownership-test switch; the review sandbox strips GIT_*.
+await ExpectOwnershipError(moduleDir);
+await GitService.TrustRepositoryAsync(moduleDir, default);
+Check(string.Equals(await git.GetRepositoryRootAsync(moduleDir, default), moduleDir, StringComparison.OrdinalIgnoreCase),
+    "explicit trust resolves ownership for the nested repository");
+Check((await tools.ExecuteAsync("git_metadata", moduleQuery, default)).Contains(pinned), "trusted submodule exposes the pinned commit");
+await ExpectOwnershipError(other);
 Console.WriteLine("PASS: service-account repository trust checks.");

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Heading, language, Modal, t } from "../ui";
 import { LogView } from "./LogView";
+import { RunExplorer } from "./RunExplorer";
 
 type Failure = {
   id: number; savedAt: string; projectName: string; branch: string; commitSha: string; error: string;
@@ -52,6 +53,20 @@ function FailureDetails({ id, close }: { id: string; close: () => void }) {
 }
 
 export function Diagnostics() {
+  const [failures, setFailures] = useState(() => new URLSearchParams(location.search).has("diagnostic"));
+  return <section className="diagnostics">
+    <Heading title={t("Диагностика", "Diagnostics")} description={t("История ревью, вызовы инструментов и ответы модели.", "Review history, tool calls and model responses.")}>
+      <a className="download-button" href="/api/v1/diagnostics/log" download>{t("Скачать весь лог", "Download entire log")}</a>
+    </Heading>
+    <div className="trace-tabs">
+      <button aria-pressed={!failures} onClick={() => setFailures(false)}>{t("Прогоны", "Review runs")}</button>
+      <button aria-pressed={failures} onClick={() => setFailures(true)}>{t("Снимки ошибок", "Failure snapshots")}</button>
+    </div>
+    {failures ? <FailureArchive /> : <RunExplorer />}
+  </section>;
+}
+
+function FailureArchive() {
   const [history, setHistory] = useState<number[]>([]);
   const before = history.at(-1);
   const [page, setPage] = useState<Page | null>(null);
@@ -71,9 +86,6 @@ export function Diagnostics() {
     return () => { active = false; };
   }, [before, refresh]);
   return <>
-    <Heading title={t("Диагностика", "Diagnostics")} description={t("Сохранённые ошибки проверок и события перед остановкой.", "Saved review failures and the events leading up to them.")} />
-    <a className="download-button" href="/api/v1/diagnostics/log" download>{t("Скачать весь лог", "Download entire log")}</a>
-    <p className="muted">{t("Полные логи последних 100 завершённых запусков каждого проекта плюс активные запуски.", "Full logs for the last 100 finished runs per project, plus active runs.")}</p>
     <form className="buttons" onSubmit={e => { e.preventDefault(); setSelected(number); }}>
       <label className="field">{t("Номер из журнала", "Journal record number")}
         <input inputMode="numeric" pattern="[1-9][0-9]*" required value={number} onChange={e => setNumber(e.target.value)} />

@@ -21,11 +21,11 @@ internal sealed class FinalReportReplay(string scenario) : HttpMessageHandler
             var result = await runner.ReviewSingleCommitAsync(new AppSettings { RepositoryPath = Path.GetFullPath(repo), BranchRef = "refs/heads/master" },
                 new ModelProfile { Model = "fixture", Endpoint = "https://fixture.invalid/v1" }, sha, default);
             if (handler.audits != (name == "clean" ? 0 : 2) || result.Findings.Count != (name == "caller" ? 1 : 0) ||
-                result.NeedsVerification.Count != (name == "placeholder" ? 1 : 0)) throw new Exception("Unexpected verdict: " + name);
+                result.NeedsVerification.Count != (name is "placeholder" or "comment" ? 1 : 0)) throw new Exception("Unexpected verdict: " + name);
             if (name == "caller" && result.Findings.Single() != new Finding("Program.cs", 4, "NEW", MissingType))
                 throw new Exception("The corrected location changed the claim or missed the caller.");
-            if (name == "placeholder" && (!result.ReportMarkdown.Contains("Needs verification") || !result.ReportMarkdown.Contains(Placeholder) ||
-                writer.Browse(sha, outcome: "unknown").Total == 0 || writer.Browse(sha, outcome: "clean").Total != 0))
+            if (name == "placeholder" && (!result.ReportMarkdown.Contains("Possible") || !result.ReportMarkdown.Contains(Placeholder) ||
+                writer.Browse(sha, outcome: "possible").Total == 0 || writer.Browse(sha, outcome: "clean").Total != 0))
                 throw new Exception("Unverified claim missing from report or marked clean.");
             Console.WriteLine($"PASS final audit {sha[..8]} {name}: {handler.audits} audit calls, {result.Findings.Count} confirmed, {result.NeedsVerification.Count} pending");
         }

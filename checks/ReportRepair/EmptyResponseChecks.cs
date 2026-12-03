@@ -39,6 +39,26 @@ static class EmptyResponseChecks
             Console.WriteLine("PASS: empty response " + mode);
         }
 
+        foreach (var mode in new[] { "first-empty", "first-text" })
+        {
+            var handler = new EmptyHandler(mode, finding, new EmptyClock());
+            using var http = new HttpClient(new FixtureAuditHandler(handler));
+            using var tools = await GitToolSession.CreateAsync(repo, sha, default);
+            var profile = new ModelProfile { Model = "fixture", Endpoint = "https://fixture.invalid/v1" };
+            var result = await new ModelClient(http).ReviewAsync(profile, tools, "main", "Review", default);
+            Check(result == finding && handler.Requests == 2 && tools.ReadyForFinal, mode + ": host supplied the missing diff");
+            Console.WriteLine("PASS: " + mode + " recovered before the first Git call");
+        }
+
+        var contractClaim = finding.Replace("technical claim", "CheckCount violation");
+        using (var tools = await GitToolSession.CreateAsync(repo, sha, default))
+        using (var http = new HttpClient(new FixtureAuditHandler(new EmptyHandler("contract", contractClaim, new EmptyClock()), "contract.txt")))
+        {
+            var profile = new ModelProfile { Model = "fixture", Endpoint = "https://fixture.invalid/v1" };
+            Check(await new ModelClient(http).ReviewAsync(profile, tools, "main", "Review", default) == contractClaim,
+                "previously read contract reaches finding audit");
+        }
+
         // Verify the runner persists a failure and never restarts a fresh analysis or saves NO_BUGS.
         await new StateStore().SaveAsync(new RepositoryState(), default);
         var failedHandler = new EmptyHandler("repeat", finding, new EmptyClock());
@@ -77,7 +97,19 @@ sealed class EmptyHandler(string mode, string finding, EmptyClock clock) : HttpM
         using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
         if (!body.RootElement.TryGetProperty("tools", out _)) throw new Exception("Empty response sent to isolated format repair");
         Requests++;
+        if (mode.StartsWith("first-"))
+        {
+            if (Requests > 1 && !body.RootElement.GetProperty("messages").ToString().Contains("diff --git a/file.txt"))
+                throw new Exception("Recovery did not supply the reviewed patch.");
+            var content = Requests > 1 ? finding : mode == "first-empty" ? "" : """{"tool":"git_metadata"}""";
+            return Json(JsonSerializer.Serialize(new { choices = new[] { new { finish_reason = "stop", message = new { content } } } }));
+        }
         if (Requests == 1) return Json("""{"choices":[{"message":{"content":null,"tool_calls":[{"id":"diff","type":"function","function":{"name":"git_diff","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""");
+        if (mode == "contract")
+        {
+            if (Requests == 2) return Json("""{"choices":[{"message":{"content":null,"tool_calls":[{"id":"callee","type":"function","function":{"name":"git_file","arguments":"{\"path\":\"contract.txt\"}"}}]},"finish_reason":"tool_calls"}]}""");
+            return Json(JsonSerializer.Serialize(new { choices = new[] { new { finish_reason = "stop", message = new { content = finding } } } }));
+        }
         if (Requests >= 3)
         {
             var messages = body.RootElement.GetProperty("messages");

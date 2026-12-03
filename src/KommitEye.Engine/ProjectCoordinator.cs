@@ -12,7 +12,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         public required PersistentLog Journal;
         public required PersistentLog Details;
         public required ProjectStatus Status;
-        public string WorkTree = "", Identity = "", Branch = "";
+        public string WorkTree = "", Identity = "", Branch = "", TrustBranch = "";
         public CancellationTokenSource? Cancellation;
         public Task? Task;
         public ReviewJob? Job;
@@ -49,6 +49,11 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         runner.Log += message => { runtime.Journal.Append(message); Changed?.Invoke(new(project.ProjectId, "log", message, DateTimeOffset.UtcNow)); };
         runner.ModelLog += message => { if (ReviewTrace.Current is null) runtime.Details.Append(message); };
         git.Diagnostic += message => { if (ReviewTrace.Current is null) runtime.Details.Append(message); };
+        runner.SubmoduleTrustRequired += (path, sha, branch) => Update(s =>
+        {
+            runtime.TrustBranch = branch;
+            return s with { SubmoduleTrustPath = path, RetrySha = sha };
+        });
         runner.StatusChanged += status => Update(s => s with { Status = status });
         runner.CommitChanged += sha => Update(s => s with { Commit = sha });
         runner.RemainingChanged += count => Update(s => s with { Remaining = count });
@@ -130,8 +135,23 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         finally { _commands.Release(); }
     }
 
+    public async Task<ReviewJob> TrustAndRepeatAsync(string projectId, string path, string sha, string requestKey, CancellationToken token)
+    {
+        string repository, branch;
+        lock (_stateGate)
+        {
+            var runtime = _runtimes.GetValueOrDefault(projectId) ?? throw new KeyNotFoundException("Project not found.");
+            if (runtime.Status.Running || runtime.Status.SubmoduleTrustPath != path || runtime.Status.RetrySha != sha)
+                throw new InvalidOperationException("The failed review has changed. Refresh the project.");
+            repository = runtime.Identity;
+            branch = runtime.TrustBranch;
+        }
+        await GitService.TrustRepositoryAsync(path, token);
+        return await StartAsync(projectId, sha, requestKey, token, expectedRepository: repository, reviewBranch: branch);
+    }
+
     public async Task<ReviewJob> StartAsync(string id, string? sha, string requestKey, CancellationToken token = default,
-        bool manualStart = false, bool resetSkipCounter = false, bool allBranches = false)
+        bool manualStart = false, bool resetSkipCounter = false, bool allBranches = false, string? expectedRepository = null, string? reviewBranch = null)
     {
         if (!Guid.TryParse(requestKey, out _)) throw new ArgumentException("A UUID request key is required.");
         if (allBranches && sha is not null) throw new ArgumentException("Select either one commit or all branches.");
@@ -148,6 +168,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             var runtime = _runtimes.GetValueOrDefault(id) ?? throw new KeyNotFoundException("Project not found.");
             if (runtime.Status.Running) throw new InvalidOperationException("Project is already running.");
             var project = _configuration.LoadProjects().Projects.Single(p => p.ProjectId == id);
+            if (reviewBranch != null && sha != null) project.BranchRef = reviewBranch;
             ValidateProjectSelection(project);
             var models = _configuration.LoadModels();
             var profile = models.Profiles.FirstOrDefault(p => p.Name == models.ActiveProfile) ?? throw new ArgumentException("Select an active model profile first.");
@@ -156,6 +177,9 @@ public sealed class ProjectCoordinator : IAsyncDisposable
                 throw new ArgumentException("Configure the model name and HTTP endpoint first.");
             var identity = await runtime.Git.GetRepositoryIdentityAsync(project.RepositoryPath, token);
             var branch = await runtime.Git.ResolveBranchAsync(project.RepositoryPath, project.BranchRef, token);
+            if (expectedRepository != null && !string.Equals(expectedRepository, identity.CommonGitDirectory,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new InvalidOperationException("The project repository has changed since this review.");
             if (_runtimes.Values.Any(r => r != runtime && r.Status.Running &&
                 (r.WorkTree.Equals(identity.WorkTreeRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
                 r.Identity.Equals(identity.CommonGitDirectory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
@@ -176,7 +200,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             var job = new ReviewJob(Guid.NewGuid().ToString("N"), id, requestKey, sha ?? "", kind, "running", DateTimeOffset.UtcNow);
             _jobs.Save(job); runtime.Job = job;
             runtime.Cancellation?.Dispose(); runtime.Cancellation = new();
-            lock (_stateGate) runtime.Status = runtime.Status with { Running = true, Status = "starting", Stage = "idle", NextRun = null, Remaining = null };
+            lock (_stateGate) runtime.Status = runtime.Status with { SubmoduleTrustPath = null, RetrySha = null, Running = true, Status = "starting", Stage = "idle", NextRun = null, Remaining = null };
             runtime.Task = Task.Run(async () =>
             {
                 using var language = Localization.UseLanguage(project.Language);

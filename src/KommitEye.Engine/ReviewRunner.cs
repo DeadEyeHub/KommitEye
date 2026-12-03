@@ -50,6 +50,7 @@ public sealed class ReviewRunner
     public event Action<string>? ModelLog;
     public event Action<string>? StatusChanged;
     public event Action? AutomaticStopped;
+    public event Action<string, string, string>? SubmoduleTrustRequired;
     public event Action<string>? CommitChanged;
     public event Action<CommitInfo>? CommitInfoChanged;
     public event Action<ReviewProgress>? Progress;
@@ -597,6 +598,8 @@ public sealed class ReviewRunner
         catch (Exception exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (exception is SubmoduleOwnershipException ownership)
+                SubmoduleTrustRequired?.Invoke(ownership.DirectoryPath, sha, branch);
             if (manualReview || checkpoint.HasProgress || exception is not ReviewApiException { IsTransient: true })
             {
                 var failed = new ReviewResult { Failure = GitService.SanitizeDiagnostic(exception.Message), AnalysisDuration = analysisClock.Elapsed };
@@ -665,6 +668,7 @@ public sealed class ReviewRunner
             result.Findings.RemoveAll(f => !exclusions.Includes(f.File));
             result.NeedsVerification.RemoveAll(f => !exclusions.Includes(f.File));
         }
+        result.SkippedData.AddRange(tools.SkippedData);
         result.ExcludedFiles.AddRange(tools.ExcludedPaths);
         if (result.ExcludedFiles.Count > 0)
             Publish(Log, Localization.Format("Files excluded by project rules: {0}", "Файлов исключено правилами проекта: {0}", result.ExcludedFiles.Count));

@@ -7,6 +7,13 @@ namespace KommitEye.Services;
 internal sealed record ReviewPacket(string Path, string Patch, string References)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? Paths { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RelatedPatch { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string Label => Paths is null ? Path : string.Join(", ", Paths);
+    internal bool Covers(string path) => Path == path || (Paths?.Contains(path, StringComparer.Ordinal) ?? false);
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public PatchPosition? Position { get; init; }
 }
 internal sealed record CommitReviewPlan(string? Parent, string Map, List<ReviewPacket> Packets) : IAsyncDisposable
@@ -51,7 +58,7 @@ public sealed partial class GitToolSession
         if (symbol.Length is 0 or > 128 || symbol.Any(char.IsControl)) return "No searchable filename symbol.";
         var result = await ReadPacketReferencesAsync(path, [symbol], 2000, token, log);
         if (result == null) return ReferenceSearchUnavailable;
-        return JsonSerializer.Serialize(new { commit = Sha, query = symbol, matches = result.Output, truncated = result.HasMore });
+        return JsonSerializer.Serialize(new { commit = Sha, query = symbol, matches = MaskReferenceRows(result.Output, Sha), truncated = result.HasMore });
     }
 
     internal sealed record ByteFacts(string Commit, string Path, string Bom, string? Endings);
@@ -192,6 +199,7 @@ public sealed partial class GitToolSession
         if (listing.HasMore) return null;
         var fields = listing.Output.Split('\0');
         if (fields.Length % 2 != 1 || fields[^1] != "") throw new GitException("Incomplete Git path list.");
+        await PrepareLiteralFilesAsync(fields, token);
         var packets = new List<ReviewPacket>();
         var map = new StringBuilder();
         long remaining = Math.Min(_diskLimit / 2, 16_000_000);
@@ -215,6 +223,7 @@ public sealed partial class GitToolSession
                     }
                     var reason = remaining < 4_000_000 ? "combined patch preparation limit" : "per-file patch preparation limit";
                     log?.Invoke($"Streaming diff from {path}: {reason} ({limit} characters).");
+                    packets = GroupSmallChanges(packets);
                     PlannedPackets = packets.Count;
                     ValidatedPackets = 0;
                     _streamPending = true;
@@ -227,29 +236,30 @@ public sealed partial class GitToolSession
                 patch = probeFile.PreparedPatch();
             }
             finally { if (!transferred) await probeFile.DisposeAsync(); }
-            if (patch.Length == 0) return null;
+            if (patch.Length == 0) { _literalFiles.Clear(); return null; }
             remaining -= patch.Length;
             var symbols = Declaration.Matches(patch).Concat(Method.Matches(patch))
                 .Select(m => m.Groups[1].Value).Prepend(Path.GetFileNameWithoutExtension(path))
                 .Where(s => s.Length is > 1 and <= 128).Distinct(StringComparer.Ordinal).Take(12).ToArray();
             map.AppendLine($"{fields[i]} {path} {string.Join(' ', symbols)}");
-            if (map.Length > PacketSize) return null;
+            if (map.Length > PacketSize) { _literalFiles.Clear(); return null; }
             var references = "";
             if (symbols.Length > 0)
             {
                 var search = await ReadPacketReferencesAsync(path, symbols, 1500, token, log);
-                references = search?.Output.Replace(Sha + ":", "", StringComparison.Ordinal) ?? ReferenceSearchUnavailable;
+                references = search == null ? ReferenceSearchUnavailable : MaskReferenceRows(search.Output, Sha).Replace(Sha + ":", "", StringComparison.Ordinal);
                 if (search?.HasMore == true) references += "\n[partial matches; narrow git_search if needed]";
             }
             foreach (var piece in SplitPatch(path, fields[i], patch))
                 packets.Add(new(path, piece, references));
         }
+        packets = GroupSmallChanges(packets);
         PlannedPackets = packets.Count;
         ValidatedPackets = 0;
         return new(_parent, map.ToString(), packets) { ExclusionRules = ExclusionRules };
     }
 
-    private static IEnumerable<string> SplitPatch(string path, string status, string patch)
+    private IEnumerable<string> SplitPatch(string path, string status, string patch)
     {
         var buffer = new StringBuilder();
         var hunk = "";
@@ -279,6 +289,9 @@ public sealed partial class GitToolSession
                 if (end - i >= 16)
                 {
                     sourceLines = end - i;
+                    var firstLine = line[0] == '-' ? oldLine : newLine;
+                    _foldedNotes.Add(Localization.Format("{0} ({1}), lines {2}–{3}: {4} elements", "{0} ({1}), строки {2}–{3}: элементов {4}",
+                        path, line[0] == '-' ? "OLD" : "NEW", firstLine, firstLine + sourceLines - 1, sourceLines));
                     var duplicates = lines[i..end].Select(s => s.Trim()).GroupBy(s => s).Count(g => g.Count() > 1);
                     line += $"\n[structural check: {end - i} consecutive literal rows with matching field layout; " +
                         $"{duplicates} repeated row values; first and last shown; individual values not validated]\n" + lines[end - 1];

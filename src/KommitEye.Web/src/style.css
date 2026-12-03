@@ -404,6 +404,17 @@ td .buttons {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.journal-options { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.human-journal { background: white; white-space: normal; font-size: 14px; padding: 0 16px; }
+.human-journal article { padding: 12px 0; }
+.human-journal article + article { border-top: 1px solid #dce3d9; }
+.human-journal article > header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 5px; }
+.human-journal time { font-size: 12px; color: #53645d; font-variant-numeric: tabular-nums; }
+.human-journal p, .human-journal pre { margin: 6px 0; }
+.human-journal pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.human-journal .journal-prose { font: inherit; }
+.human-journal .journal-code { background: #f4f6f2; border-inline-start: 2px solid #93afa4; padding: 8px 12px; font-size: 13px; }
+.human-journal summary { cursor: pointer; color: #185e51; padding: 3px 0; }
 .report {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

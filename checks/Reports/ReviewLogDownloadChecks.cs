@@ -34,6 +34,10 @@ static class ReviewLogDownloadChecks
             trace.Finish("completed", new());
         }
         var secondReport = store.Browse().Items.Single();
+        var runLog = store.RunLogText(firstRun);
+        Check(runLog.Contains("old-run-event-000") && runLog.Contains("old-run-event-619") &&
+            !runLog.Contains("new-run-only-event") && store.RunLogText(secondRun).Contains("new-run-only-event"),
+            "diagnostic run download includes every page and stays scoped to the selected attempt");
         var versions = store.Browse(includeArchived: true).Items;
         Check(versions.Count == 2 && versions.All(r => r.FullLogAvailable) &&
             versions.Single(r => r.Id == firstReport.Id).Archived, "current and archived reports expose their own retained log availability");

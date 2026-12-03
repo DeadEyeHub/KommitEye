@@ -2,7 +2,13 @@
      xmlns:firewall="http://wixtoolset.org/schemas/v4/wxs/firewall">
   <Package Name="KommitEye Service" Manufacturer="KommitEye" Version="$(ServerVersion)"
            UpgradeCode="E890EB6F-890F-48B4-A234-5F6278711F5A" Scope="perMachine" InstallerVersion="500" Language="1033">
-    <MajorUpgrade DowngradeErrorMessage="A newer KommitEye Service is already installed." Schedule="afterInstallExecute" />
+    <!-- The revised 5.0.0 installer also upgrades the original 5.0.0 package. -->
+    <?if $(ServerVersion) = "5.0.0" ?>
+      <?define UpgradeEqualVersion="yes" ?>
+    <?else?>
+      <?define UpgradeEqualVersion="no" ?>
+    <?endif?>
+    <MajorUpgrade AllowSameVersionUpgrades="$(UpgradeEqualVersion)" DowngradeErrorMessage="A newer KommitEye Service is already installed." Schedule="afterInstallExecute" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="AppIcon" SourceFile="../../KommitEye/Assets/app.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />

@@ -86,6 +86,9 @@ export function RunExplorer() {
           <small><code>{run.sha.slice(0,8)}</code> · {run.repository} · {run.branch.replace("refs/heads/", "")}</small></div>
         <div><b className={"trace-status "+run.status}>{statusLabel(run.status)}</b><small>{date(run.startedAt)} · #{run.id}</small></div>
         <div><Timing ms={run.durationMs} status={run.status} /><small>{run.model || "—"}</small></div>
+        {run.detailsRetained && <a className="download-button" href={`/api/v1/review-runs/${run.id}/log?download=true`} download>
+          {t("Скачать полный лог коммита", "Download full commit log")}
+        </a>}
       </article>)}</div>}
     <Pager cursors={pages} next={list.data && list.data.length > 25 ? list.data[24].id : undefined} change={setPages} />
   </>;

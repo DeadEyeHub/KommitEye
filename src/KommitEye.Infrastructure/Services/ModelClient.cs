@@ -258,7 +258,7 @@ public sealed partial class ModelClient
                         progress?.Invoke(ReviewStage.AgentStarted);
                     }
                     var task = packet != null
-                        ? "Review every assigned change in this packet and how the changes interact. Use the actual source path for each finding. Inspect relevant callers, including unchanged files. " +
+                        ? "Review every assigned change in this packet and how the changes interact. Use the actual source path for each finding. Inspect a caller only if a specific fact about its behavior could confirm or rule out a bug suggested by this patch. If the patch already answers that question, finish the check using the supplied evidence. " +
                           "If a cross-file question needs a later pass, prepend a single FOLLOW_UP: question line to your report."
                         : "All assigned changes have individual reports. Check interactions across the map and resolve all follow-up questions. " +
                           "Return additional confirmed findings. Use tools when evidence is missing.";

@@ -77,6 +77,19 @@ public sealed partial class GitService
         if (!Path.IsPathFullyQualified(path) || path.Any(char.IsControl) || path.Contains('*'))
             throw new ArgumentException("Select the absolute path of one repository.");
         var root = NormalizePath(path);
+        if (!OperatingSystem.IsWindows())
+        {
+            // Git reports physical paths on POSIX. A parent such as macOS /var can be a symlink.
+            var physical = Path.GetPathRoot(root)!;
+            foreach (var component in root[physical.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var next = Path.Combine(physical, component);
+                physical = Directory.ResolveLinkTarget(next, returnFinalTarget: true)?.FullName ?? next;
+            }
+            if (physical.Any(char.IsControl) || physical.Contains('*'))
+                throw new ArgumentException("Select the absolute path of one repository.");
+            root = physical;
+        }
         var gitPath = root.Replace(Path.DirectorySeparatorChar, '/');
         var probe = await RunAsync(root, token, "rev-parse", "--show-toplevel");
         if (probe.ExitCode != 0 && !IsDubiousOwnership(probe.Error))

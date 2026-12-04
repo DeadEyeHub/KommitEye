@@ -1,8 +1,9 @@
 using System.Diagnostics;
 using KommitEye.Services;
 
-var root = Path.Combine(Path.GetTempPath(), "kommiteye-git-trust-" + Guid.NewGuid().ToString("N"));
-var repository = Path.Combine(root, "review repository");
+var root = Path.Combine(Path.GetTempPath(), "ke-trust-" + Guid.NewGuid().ToString("N"));
+var repositories = Path.Combine(root, "repos");
+var repository = Path.Combine(repositories, "review repository");
 var other = Path.Combine(root, "untrusted repository");
 Directory.CreateDirectory(repository);
 Directory.CreateDirectory(other);
@@ -28,6 +29,17 @@ var pinned = await Git(moduleDir, "rev-parse", "HEAD");
 await Git(repository, "update-index", "--add", "--cacheinfo", "160000," + pinned + ",third_party/dependency");
 await Git(repository, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Reference dependency");
 var reviewedSha = await Git(repository, "rev-parse", "HEAD");
+var expectedRoot = Path.GetFullPath(await Git(repository, "rev-parse", "--show-toplevel"));
+var expectedModuleRoot = Path.GetFullPath(await Git(moduleDir, "rev-parse", "--show-toplevel"));
+var selectedRepository = repository;
+if (!OperatingSystem.IsWindows())
+{
+    // macOS temporary paths can have a symlinked ancestor. Exercise this on every POSIX runner.
+    var alias = Path.Combine(root, "linked parent");
+    Directory.CreateSymbolicLink(alias, repositories);
+    selectedRepository = Path.Combine(alias, Path.GetFileName(repository));
+}
+var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 var missingProfile = Path.Combine(root, "missing-service-profile", ".gitconfig");
 Environment.SetEnvironmentVariable("KOMMITEYE_DATA_DIR", Path.Combine(root, "service-data"));
 Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
@@ -44,17 +56,17 @@ await ExpectOwnershipError(repository);
 try { await Git(repository, "config", "--global", "--add", "safe.directory", repository.Replace('\\', '/')); throw new InvalidOperationException("Profile unexpectedly writable."); }
 catch (Exception error) when (error is not InvalidOperationException) { }
 Check(!File.Exists(missingProfile), "service profile cannot receive global Git configuration");
-await GitService.TrustRepositoryAsync(repository, default);
-Check(string.Equals(await git.GetRepositoryRootAsync(repository, default), repository, StringComparison.OrdinalIgnoreCase),
+await GitService.TrustRepositoryAsync(selectedRepository, default);
+Check(string.Equals(await git.GetRepositoryRootAsync(selectedRepository, default), expectedRoot, pathComparison),
     "trust button fixes ownership without a writable service profile");
 await git.GetBranchesAsync(repository, default);
 Check(!File.Exists(missingProfile) && File.Exists(AppPaths.GitTrustConfig), "trust is persisted only in application data");
 await GitService.TrustRepositoryAsync(repository, default);
 var entries = await Git(repository, "config", "--file", AppPaths.GitTrustConfig, "--get-all", "safe.directory");
-Check(entries == repository.Replace('\\', '/'), "repeated trust is idempotent and grants only the exact path");
+Check(entries == expectedRoot.Replace('\\', '/'), "repeated trust is idempotent and grants only the physical repository root");
 await ExpectOwnershipError(other);
 Check(true, "other repositories remain untrusted");
-var child = Path.Combine(repository, "child"); Directory.CreateDirectory(child);
+var child = Path.Combine(selectedRepository, "child"); Directory.CreateDirectory(child);
 try { await GitService.TrustRepositoryAsync(child, default); throw new InvalidOperationException("Nested folder accepted."); }
 catch (ArgumentException) { }
 try { await GitService.TrustRepositoryAsync("*", default); throw new InvalidOperationException("Wildcard accepted."); }
@@ -62,14 +74,14 @@ catch (ArgumentException) { }
 Check(await Git(repository, "config", "--file", AppPaths.GitTrustConfig, "--get-all", "safe.directory") == entries,
     "nested directories and wildcard trust are rejected without changing the saved list");
 Check(string.Equals(Path.GetFullPath(await Git(repository, "-c", "include.path=" + AppPaths.GitTrustConfig.Replace('\\', '/'), "rev-parse", "--show-toplevel")),
-    repository, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal),
+    expectedRoot, pathComparison),
     "a fresh Git process can use the persisted trust file");
 using var tools = await GitToolSession.CreateAsync(repository, reviewedSha, default);
 const string moduleQuery = """{"submodule":"third_party/dependency"}""";
 // Connection probes preserve Git's ownership-test switch; the review sandbox strips GIT_*.
 await ExpectOwnershipError(moduleDir);
 await GitService.TrustRepositoryAsync(moduleDir, default);
-Check(string.Equals(await git.GetRepositoryRootAsync(moduleDir, default), moduleDir, StringComparison.OrdinalIgnoreCase),
+Check(string.Equals(await git.GetRepositoryRootAsync(moduleDir, default), expectedModuleRoot, pathComparison),
     "explicit trust resolves ownership for the nested repository");
 Check((await tools.ExecuteAsync("git_metadata", moduleQuery, default)).Contains(pinned), "trusted submodule exposes the pinned commit");
 await ExpectOwnershipError(other);

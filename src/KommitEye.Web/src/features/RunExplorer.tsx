@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { api } from "../api";
-import { language, t } from "../ui";
+import { duration, language, t } from "../ui";
 import { statusLabel } from "./RunHistory";
 import "./run-explorer.css";
 
@@ -13,8 +13,8 @@ type Tool = { tool: string; calls: number; errors: number; retries: number; dura
 type Stats = { run: Run; tools: Tool[]; tokens: number; input: number; output: number; requests: number; missingUsage: number };
 type CallRow = { number: number; callId: string; tool: string; startedAt: string; durationMs: number; status: string; retryOf?: string };
 type Call = CallRow & { arguments: string; result?: string; error?: string; providerCallId?: string };
-type ResponseRow = { id: number; time: string; finish: string };
-type ResponseDetail = { id: number; body: string; time: string; toolCount: number; usage: {
+type ResponseRow = { id: number; time: string; finish: string; durationMs: number | null };
+type ResponseDetail = { id: number; body: string; time: string; toolCount: number; durationMs: number | null; firstDataMs: number | null; usage: {
   total: number; input: number; output: number; hasInput: boolean; hasOutput: boolean;
 } | null };
 
@@ -35,11 +35,6 @@ function Loading({ error }: { error?: string }) {
 const number = (v: number) => v.toLocaleString(language);
 const time = (v: string) => new Date(v).toLocaleTimeString(language);
 const date = (v: string) => new Date(v).toLocaleString(language, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", year: "numeric" });
-function duration(ms: number) {
-  if (ms < 1000) return `${number(Math.round(ms))} ${t("мс", "ms")}`;
-  if (ms < 60000) return `${number(Math.round(ms / 100) / 10)} ${t("с", "s")}`;
-  return `${Math.floor(ms / 60000)} ${t("мин", "min")} ${Math.floor(ms / 1000) % 60} ${t("с", "s")}`;
-}
 function Timing({ status, ms }: {status: string; ms: number}) {
   return <>{status === "running" || (status === "interrupted" && !ms) ? "—" : duration(ms)}</>;
 }
@@ -147,6 +142,7 @@ function Timeline({id, view, filter, revision}: {id:number; view:"calls"|"respon
       <time>{time(call?.startedAt || response!.time)}</time>
       <span><b>{call?.tool || response!.finish}</b><small>{call?.callId || `#${key}`}{call?.retryOf && ` · ${t("повтор", "retry")} ${call.retryOf}`}</small></span>
       {call && <><span className={"trace-status "+call.status}>{statusLabel(call.status)}</span><strong><Timing status={call.status} ms={call.durationMs}/></strong></>}
+      {response && <strong>{response.durationMs == null ? "—" : duration(response.durationMs)}</strong>}
       <span aria-hidden="true" className="trace-arrow" /></button>
       {open && <div className="trace-inspect">{call ? <CallInspection id={call.callId} revision={revision}/> :
         <ResponseInspection run={id} id={response!.id} revision={revision}/>}</div>}</li>;
@@ -165,6 +161,8 @@ function Message({response}: {response:ResponseDetail}) {
   const titles: Record<string,string> = {content:t("Текст ответа","Response text"),reasoning:t("Пояснение модели","Model reasoning"),
     reasoning_content:t("Пояснение модели","Model reasoning"),tool_calls:t("Запрошенные вызовы","Requested calls")};
   return <div className="trace-message"><h4>{t("Ответ модели", "Model response")}</h4>
+    <p>{t("Время ответа", "Response time")}: {response.durationMs == null ? t("нет данных", "unavailable") : duration(response.durationMs)}
+      {response.firstDataMs != null && <> · {t("до первых данных", "until first data")}: {duration(response.firstDataMs)}</>}</p>
     <p>{t("Токены запроса", "Request tokens")}: {usage ? `${number(usage.total)} · ${t("вход", "in")} ${usage.hasInput ? number(usage.input) : "—"} / ${t("выход", "out")} ${usage.hasOutput ? number(usage.output) : "—"}` : t("нет данных", "unavailable")}
       {response.toolCount > 1 && <> · {t("вызовов в этом ответе", "calls in this response")}: {response.toolCount}</>}</p>
     {sections.slice(1).map((part,i) => i % 2 === 0 ? <Fragment key={i}><h5>{titles[part]}</h5><pre>{sections[i+2]?.trim()}</pre></Fragment> : null)}

@@ -32,7 +32,7 @@
 .trace-row { width: 100%; display: grid; grid-template-columns: 90px minmax(0,1fr) auto minmax(65px,auto) 12px; gap: 12px; align-items: center; text-align: left; border: 0; border-radius: 0; background: transparent; padding: 10px 8px; }
 .trace-row time { color: var(--trace-muted); }
 .trace-row b, .trace-row small { overflow-wrap: anywhere; }
-.trace-row strong { text-align: right; }
+.trace-row strong { text-align: right; grid-column: -3; }
 .trace-row[aria-expanded=true] { background: #e5eee8; }
 .trace-arrow { grid-column: -2; justify-self: center; width: 7px; height: 7px; border-bottom: 1.5px solid; border-right: 1.5px solid; transform: rotate(45deg); }
 .trace-row[aria-expanded=true] .trace-arrow { transform: rotate(225deg); }

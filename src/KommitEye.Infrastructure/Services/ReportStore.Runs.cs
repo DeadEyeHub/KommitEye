@@ -344,7 +344,8 @@ public sealed partial class ReportStore
             var message = kind == "journal" ? JournalText.ForDisplay(rows.GetString(3)) : rows.GetString(3);
             entries.Add(new(rows.GetInt64(0), rows.GetString(1), kind, message,
                 rows.IsDBNull(4) ? null : rows.GetString(4), rows.IsDBNull(5) ? null : rows.GetString(5),
-                rows.IsDBNull(6) ? null : rows.GetDouble(6)));
+                kind == "model" && message.StartsWith("MODEL response |", StringComparison.Ordinal)
+                    ? ParseResponseHeader(message).DurationMs : rows.IsDBNull(6) ? null : rows.GetDouble(6)));
             characters += message.Length;
             if (characters >= 256000) break; // Keep a model response whole, including its JSON.
         }

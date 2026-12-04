@@ -5,8 +5,8 @@ namespace KommitEye.Services;
 public sealed record RunStatistics(ReviewRun Run, long Input, long Output, long Tokens, long Requests,
     long MissingUsage, IReadOnlyList<ToolPerformance> Tools);
 public sealed record CallRow(long Number, string CallId, string Tool, string StartedAt, string Status, double DurationMs, string? RetryOf);
-public sealed record ResponseRow(long Id, string Time, string Finish);
-public sealed record LoggedResponse(long Id, string Time, string Body, TokenUsage? Usage, int ToolCount);
+public sealed record ResponseRow(long Id, string Time, string Finish, long? DurationMs);
+public sealed record LoggedResponse(long Id, string Time, string Body, TokenUsage? Usage, int ToolCount, long? DurationMs, long? FirstDataMs);
 public sealed record CallInspection(ToolCallDetail Call, LoggedResponse? Response);
 
 public sealed partial class ReportStore
@@ -57,9 +57,8 @@ public sealed partial class ReportStore
         var list = new List<ResponseRow>();
         while (r.Read())
         {
-            var line = r.GetString(2).Split('\n', 3).ElementAtOrDefault(1) ?? "";
-            var finish = line.Split("; finish_reason: ", 2).ElementAtOrDefault(1)?.Trim() ?? "";
-            list.Add(new(r.GetInt64(0), r.GetString(1), finish));
+            var header = ParseResponseHeader(r.GetString(2));
+            list.Add(new(r.GetInt64(0), r.GetString(1), header.Finish, header.DurationMs));
         }
         return list;
     }
@@ -131,7 +130,29 @@ public sealed partial class ReportStore
                 line.IndexOf('{') is var start && start >= 0)
                 usage = ParseUsage(line[start..]);
         }
-        return new(id, time, body, usage, calls);
+        var header = ParseResponseHeader(body);
+        return new(id, time, body, usage, calls, header.DurationMs, header.FirstDataMs);
+    }
+
+    private static (string Finish, long? DurationMs, long? FirstDataMs) ParseResponseHeader(string body)
+    {
+        using var reader = new StringReader(body);
+        reader.ReadLine();
+        var line = reader.ReadLine();
+        string finish = "";
+        long? total = null, first = null;
+        if (line?.StartsWith("started: ", StringComparison.Ordinal) == true)
+            foreach (var field in line.Split("; "))
+            {
+                if (field.Split(": ", 2) is not [var key, var value]) continue;
+                if (key == "finish_reason") finish = value;
+                else if (long.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms >= 0)
+                {
+                    if (key == "duration_ms") total = ms;
+                    if (key == "first_data_ms") first = ms;
+                }
+            }
+        return (finish, total, first);
     }
 
     private static TokenUsage? ParseUsage(string value)

@@ -47,9 +47,7 @@ public sealed partial class ModelClient
         var key = ResolveApiKey(profile);
         if (key.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         log?.Invoke("Budget skip decision: single request started.");
-        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-        await EnsureSuccessAsync(response, profile, linked.Token);
-        using var document = await ModelResponseReader.ReadAsync(response.Content, log, linked.Token, usage, decisionProfile.Parameters, model: decisionProfile.Model);
+        using var document = await ReadModelAttemptAsync(request, decisionProfile, linked.Token, log, usage);
         var choice = document.RootElement.GetProperty("choices")[0];
         var message = choice.GetProperty("message");
         if (choice.GetProperty("finish_reason").GetString() != "stop" ||

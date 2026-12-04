@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { t } from "../ui";
+import { duration, t } from "../ui";
 
 type Entry = { id: number; time: string; kind: string; message: string; callId: string | null;
   status: string | null; durationMs: number | null };
@@ -117,7 +117,8 @@ export function HumanJournal({ project }: { project: string }) {
       return <article key={entry.id}>
         <header><time dateTime={entry.time} title={new Date(entry.time).toLocaleString()}>{new Date(entry.time).toLocaleTimeString()}</time>
           <strong>{model ? t("Ответ модели", "Model response") : entry.kind === "tool" ? t("Инструмент", "Tool")
-            : entry.kind === "model" ? t("Находка", "Finding") : t("Ревью", "Review")}</strong></header>
+            : entry.kind === "model" ? t("Находка", "Finding") : t("Ревью", "Review")}</strong>
+          {model && entry.durationMs != null && <span>{duration(entry.durationMs)}</span>}</header>
         {model ? <ModelReply message={entry.message}/> : entry.kind === "tool" ? <ToolResult entry={entry}/>
           : <p>{entry.message.replace(/ \| run=\d+(?= \||$)/, "")}</p>}
       </article>;

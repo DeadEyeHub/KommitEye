@@ -110,6 +110,11 @@ static class ModelResponseLogChecks
         var store = new ReportStore(Path.Combine(root, "db"));
         var run = store.StartRun("project", root, "main", "sha", store.RegisterModel(new ModelProfile { Model = "fixture", Endpoint = "https://fixture.invalid/v1" }));
         store.AppendRunLog(run, "model", completeBlock);
+        var summary = store.DiagnosticResponses(run, 0).Single();
+        var timed = store.ReadResponse(run, summary.Id)!;
+        Check(summary.Finish == "stop" && timed.FirstDataMs is >= 0 && timed.DurationMs >= timed.FirstDataMs &&
+            summary.DurationMs == timed.DurationMs && store.HumanJournal("project", null)!.Single().DurationMs == timed.DurationMs,
+            "response timing survives storage, diagnostics and the human journal");
         using var output = new MemoryStream(); await store.WriteRetainedLogAsync(output);
         Check(store.RunLogs(run).Count == 1 && Encoding.UTF8.GetString(output.ToArray()).Contains(completeBlock), "SQLite and full-log export preserve one complete response record");
     }

@@ -11,6 +11,20 @@ static class ApiErrorChecks
         var profile = new ModelProfile { Model = "fixture", Endpoint = "https://fixture.invalid/v1", ApiKey = "secret-fixture-key",
             Parameters = new ModelParameters { MaxRetries = 1 } };
         var sha = await git.GetHeadAsync(repo, default);
+        var timingClock = new ReviewClock();
+        var timingLogs = new List<string>();
+        var answer = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new {
+            choices = new[] { new { finish_reason = "stop", message = new { content = """{"decision":"STOP","reason":"fixture"}""" } } }
+        });
+        using (var http = new HttpClient(new ErrorHandler(() => {
+            timingClock.Advance(TimeSpan.FromSeconds(2));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new TimedBody(answer, timingClock)) };
+        })))
+        {
+            await new ModelClient(http, timingClock).DecideSkipAsync(profile, new ReviewBudgetException("fixture", ""), default, timingLogs.Add);
+            Check(timingLogs.Single(line => line.StartsWith("MODEL response |")).Contains("; duration_ms: 9000; first_data_ms: 5000;"),
+                "model latency includes header wait and body transfer");
+        }
         foreach (var (status, body, kind, count) in new[]
         {
             (400, "context_length_exceeded", ReviewApiErrorKind.ContextOverflow, 1),
@@ -50,9 +64,12 @@ static class ApiErrorChecks
         using (var http = new HttpClient(network))
         using (var tools = await GitToolSession.CreateAsync(repo, sha, default))
         {
-            try { await new ModelClient(http).ReviewAsync(profile, tools, "main", "Review", default); }
+            var log = new List<string>();
+            try { await new ModelClient(http).ReviewAsync(profile, tools, "main", "Review", default, log: log.Add); }
             catch (ReviewApiException error) { Check(error.Kind == ReviewApiErrorKind.Network && error.InnerException is HttpRequestException, "network diagnostics"); }
             Check(network.Calls == 2, "network retries bounded");
+            Check(log.Count(line => line.StartsWith("MODEL response |") && line.Contains("; duration_ms: ") && line.Contains("status=incomplete")) == 2,
+                "each failed attempt has its own measured duration");
         }
 
         foreach (var dateHeader in new[] { false, true })
@@ -224,6 +241,15 @@ sealed class ErrorHandler(Func<HttpResponseMessage> response) : HttpMessageHandl
     public int Calls;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     { Calls++; return Task.FromResult(response()); }
+}
+
+sealed class TimedBody(byte[] bytes, ReviewClock clock) : MemoryStream(bytes)
+{
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+    {
+        clock.Advance(TimeSpan.FromSeconds(Position == 0 ? 3 : 4));
+        return base.ReadAsync(buffer, token);
+    }
 }
 
 sealed class HangingErrorStream(bool fail = false) : Stream

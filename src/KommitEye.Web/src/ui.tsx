@@ -42,6 +42,11 @@ function readLanguage() {
 }
 export let language = readLanguage();
 export const t = (ru: string, en: string) => (language === "ru" ? ru : en);
+export function duration(ms: number) {
+  if (ms < 1000) return `${Math.round(ms).toLocaleString(language)} ${t("мс", "ms")}`;
+  if (ms < 60000) return `${(Math.round(ms / 100) / 10).toLocaleString(language)} ${t("с", "s")}`;
+  return `${Math.floor(ms / 60000)} ${t("мин", "min")} ${Math.floor(ms / 1000) % 60} ${t("с", "s")}`;
+}
 // randomUUID is unavailable on plain HTTP LAN origins; getRandomValues is supported there.
 export const requestId = () => {
   const bytes = crypto.getRandomValues(new Uint8Array(16));

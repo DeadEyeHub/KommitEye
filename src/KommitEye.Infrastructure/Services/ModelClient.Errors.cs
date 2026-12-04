@@ -90,12 +90,7 @@ public sealed partial class ModelClient
                 { Content = new ByteArrayContent(payload) };
                 foreach (var header in template.Headers) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 foreach (var header in template.Content.Headers) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-                log?.Invoke($"API response status: {(int)response.StatusCode}");
-                await EnsureSuccessAsync(response, profile, token);
-                if (response.Headers.TryGetValues("x-request-id", out var ids))
-                    log?.Invoke("API request ID: " + ReviewApiException.Sanitize(string.Join(", ", ids), ResolveApiKey(profile), 256));
-                return await ModelResponseReader.ReadAsync(response.Content, log, token, usage, profile.Parameters, model: profile.Model);
+                return await ReadModelAttemptAsync(request, profile, token, log, usage);
             }
             catch (ReviewApiException error) { failure = error; }
             catch (HttpRequestException error)
@@ -124,6 +119,30 @@ public sealed partial class ModelClient
                 await Task.Delay(part, _timeProvider, token);
                 delay -= part;
             }
+        }
+    }
+
+    private async Task<JsonDocument> ReadModelAttemptAsync(HttpRequestMessage request, ModelProfile profile,
+        CancellationToken token, Action<string>? log, Action<TokenUsage?>? usage)
+    {
+        var timing = new ModelRequestTiming(_timeProvider);
+        bool readingBody = false;
+        try
+        {
+            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+            log?.Invoke($"API response status: {(int)response.StatusCode}");
+            await EnsureSuccessAsync(response, profile, token);
+            if (response.Headers.TryGetValues("x-request-id", out var ids))
+                log?.Invoke("API request ID: " + ReviewApiException.Sanitize(string.Join(", ", ids), ResolveApiKey(profile), 256));
+            readingBody = true;
+            return await ModelResponseReader.ReadAsync(response.Content, log, token, usage, profile.Parameters, model: profile.Model, timing: timing);
+        }
+        catch (Exception error) when (!readingBody)
+        {
+            // The body reader records partial responses itself. Record attempts that never reached it, before any retry delay.
+            log?.Invoke($"MODEL response | response_id={Guid.NewGuid():N} | request_id=unavailable | model={profile.Model} | status=incomplete\n" +
+                timing.Header(null) + "\nusage: {\"usage\":null}\nerror: " + ReviewApiException.Sanitize(error.Message, ResolveApiKey(profile)));
+            throw;
         }
     }
 }

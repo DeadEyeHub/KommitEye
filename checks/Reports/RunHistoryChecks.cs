@@ -68,6 +68,7 @@ static class RunHistoryChecks
         var stats = store.StatisticsForRun(first)!;
         var calls = store.DiagnosticCalls(first, 0, "git_diff");
         var reply = store.InspectCall(calls[0].CallId)!.Response!;
+        Check(reply.DurationMs == null && reply.FirstDataMs == null, "historical replies without measured timing remain unknown");
         var human = store.HumanJournal("project", null)!;
         Check(human.Select(e => e.Kind).SequenceEqual(new[] { "journal", "model", "tool", "tool", "journal" }) &&
             human[1].Message.Contains("Inspect the changed path.") && human[2].Status == "timeout" &&

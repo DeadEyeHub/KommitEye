@@ -6,6 +6,22 @@ using KommitEye.Models;
 
 namespace KommitEye.Services;
 
+public sealed class ModelRequestTiming(TimeProvider clock)
+{
+    private readonly long _start = clock.GetTimestamp();
+    private readonly DateTimeOffset _startedAt = clock.GetUtcNow();
+    private long? _firstDataMs, _durationMs;
+    private long ElapsedMs => (long)clock.GetElapsedTime(_start).TotalMilliseconds;
+    internal void ReceivedData() => _firstDataMs ??= ElapsedMs;
+    internal void Finished() => _durationMs ??= ElapsedMs;
+
+    internal string Header(string? finish)
+    {
+        Finished();
+        return FormattableString.Invariant($"started: {_startedAt:O}; duration_ms: {_durationMs}; first_data_ms: {_firstDataMs}; finish_reason: {finish ?? "unavailable"}");
+    }
+}
+
 public static class ModelResponseReader
 {
     private sealed class UsageCapture(Action<TokenUsage?>? notify) : IDisposable
@@ -37,13 +53,12 @@ public static class ModelResponseReader
         }
     }
 
-    public static async Task<JsonDocument> ReadAsync(HttpContent content, Action<string>? log, CancellationToken token, Action<TokenUsage?>? usage = null, ModelParameters? parameters = null, Action? responseActivity = null, string? model = null)
+    public static async Task<JsonDocument> ReadAsync(HttpContent content, Action<string>? log, CancellationToken token, Action<TokenUsage?>? usage = null, ModelParameters? parameters = null, Action? responseActivity = null, string? model = null, ModelRequestTiming? timing = null)
     {
         parameters = parameters?.Clone() ?? new();
         parameters.Validate();
         using var capturedUsage = new UsageCapture(usage);
-        using var stream = await content.ReadAsStreamAsync(token);
-        using var reader = new StreamReader(stream);
+        timing ??= new ModelRequestTiming(TimeProvider.System);
         var streaming = content.Headers.ContentType?.MediaType == "text/event-stream";
         var body = new StringBuilder();
         var line = new StringBuilder();
@@ -54,7 +69,6 @@ public static class ModelResponseReader
         var calls = new SortedDictionary<int, JsonObject>();
         var presentFields = new HashSet<string>();
         string? responseId = null;
-        var started = DateTimeOffset.UtcNow;
         var localId = Guid.NewGuid().ToString("N");
         string? pendingEvent = null, failure = null, unreadTransport = null;
         var completed = false;
@@ -145,10 +159,13 @@ public static class ModelResponseReader
         }
         try
         {
+            using var stream = await content.ReadAsStreamAsync(token);
+            using var reader = new StreamReader(stream);
             var buffer = new char[4096];
             int count;
             while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
             {
+                timing.ReceivedData();
                 // Successful responses are logged once after assembly. Partial text and
                 // malformed trailing data are emitted by finally on any failure.
                 if (!streaming) body.Append(buffer, 0, count);
@@ -177,6 +194,7 @@ public static class ModelResponseReader
                     }
                 }
             }
+            timing.Finished();
             token.ThrowIfCancellationRequested();
             if (!streaming)
             {
@@ -263,7 +281,7 @@ public static class ModelResponseReader
             {
                 var status = completed && finish is not ("length" or "content_filter") ? "completed" : "incomplete";
                 var block = new StringBuilder($"MODEL response | response_id={localId} | request_id={responseId ?? "unavailable"} | model={model ?? "unavailable"} | status={status}\n");
-                block.AppendLine($"started: {started:O}; finish_reason: {finish ?? "unavailable"}");
+                block.AppendLine(timing.Header(finish));
                 var measured = capturedUsage.Latest;
                 block.AppendLine("usage: " + JsonSerializer.Serialize(new { usage = measured == null ? null : new {
                     prompt_tokens = measured.HasInput ? (long?)measured.Input : null,

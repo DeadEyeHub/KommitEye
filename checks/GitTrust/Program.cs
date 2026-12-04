@@ -34,10 +34,12 @@ var expectedModuleRoot = Path.GetFullPath(await Git(moduleDir, "rev-parse", "--s
 var selectedRepository = repository;
 if (!OperatingSystem.IsWindows())
 {
-    // macOS temporary paths can have a symlinked ancestor. Exercise this on every POSIX runner.
-    var alias = Path.Combine(root, "linked parent");
-    Directory.CreateSymbolicLink(alias, repositories);
-    selectedRepository = Path.Combine(alias, Path.GetFileName(repository));
+    // The target of the selected link can itself contain a symlinked ancestor (macOS /var).
+    var linkedParent = Path.Combine(root, "linked repos");
+    Directory.CreateSymbolicLink(linkedParent, repositories);
+    var alias = Path.Combine(root, "linked worktree");
+    Directory.CreateSymbolicLink(alias, Path.Combine(linkedParent, Path.GetFileName(repository)));
+    selectedRepository = alias;
 }
 var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 var missingProfile = Path.Combine(root, "missing-service-profile", ".gitconfig");

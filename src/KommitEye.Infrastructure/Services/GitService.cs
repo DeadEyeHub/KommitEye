@@ -2,6 +2,7 @@ using KommitEye.Platform;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using KommitEye.Models;
 
 namespace KommitEye.Services;
@@ -76,20 +77,9 @@ public sealed partial class GitService
     {
         if (!Path.IsPathFullyQualified(path) || path.Any(char.IsControl) || path.Contains('*'))
             throw new ArgumentException("Select the absolute path of one repository.");
-        var root = NormalizePath(path);
-        if (!OperatingSystem.IsWindows())
-        {
-            // Git reports physical paths on POSIX. A parent such as macOS /var can be a symlink.
-            var physical = Path.GetPathRoot(root)!;
-            foreach (var component in root[physical.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var next = Path.Combine(physical, component);
-                physical = Directory.ResolveLinkTarget(next, returnFinalTarget: true)?.FullName ?? next;
-            }
-            if (physical.Any(char.IsControl) || physical.Contains('*'))
-                throw new ArgumentException("Select the absolute path of one repository.");
-            root = physical;
-        }
+        var root = ResolveTrustPath(path);
+        if (root.Any(char.IsControl) || root.Contains('*'))
+            throw new ArgumentException("Select the absolute path of one repository.");
         var gitPath = root.Replace(Path.DirectorySeparatorChar, '/');
         var probe = await RunAsync(root, token, "rev-parse", "--show-toplevel");
         if (probe.ExitCode != 0 && !IsDubiousOwnership(probe.Error))
@@ -98,9 +88,10 @@ public sealed partial class GitService
         // Confirm this exact worktree; never authorize its parent or all repositories.
         var resolved = probe.ExitCode == 0 ? probe.Output :
             await RunRequiredAsync(root, token, "-c", "safe.directory=" + gitPath, "rev-parse", "--show-toplevel");
-        if (!string.Equals(root, NormalizePath(resolved.TrimEnd('\r', '\n')),
+        var worktree = ResolveTrustPath(resolved.TrimEnd('\r', '\n'));
+        if (!string.Equals(root, worktree,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            throw new ArgumentException("Select the repository root folder.");
+            throw new ArgumentException($"Select the repository root folder. Selected '{root}', Git worktree '{worktree}'.");
         await TrustLock.WaitAsync(token);
         try
         {
@@ -1024,6 +1015,23 @@ public sealed partial class GitService
         await RunRequiredAsync(path, token, "-c", "protocol.allow=never", "-c", "core.hooksPath=/dev/null",
             "submodule", "update", "--no-fetch", "--checkout", "--recursive");
     }
+
+    private static string ResolveTrustPath(string path)
+    {
+        if (OperatingSystem.IsWindows()) return NormalizePath(path);
+        // Resolve the whole existing path, including aliases embedded in another link's target.
+        var physical = RealPath(path, IntPtr.Zero);
+        if (physical == IntPtr.Zero)
+            throw new IOException($"Cannot resolve repository path '{path}': {Marshal.GetLastPInvokeErrorMessage()}");
+        try { return Marshal.PtrToStringUTF8(physical)!; }
+        finally { FreePath(physical); }
+    }
+
+    [DllImport("libc", EntryPoint = "realpath", SetLastError = true)]
+    private static extern IntPtr RealPath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr buffer);
+
+    [DllImport("libc", EntryPoint = "free")]
+    private static extern void FreePath(IntPtr buffer);
 
     private static string NormalizePath(string path) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));

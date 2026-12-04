@@ -106,6 +106,10 @@ static class RunHistoryChecks
         }
         Check(store.ToolCall($"{first}_001") is null && store.RunLogText(first) == "", "retention deletes old detailed calls and logs");
         Check(store.Runs("project", limit: 1000).Count(r => r.DetailsRetained && r.Status != "running") == 100 && store.RunLogText(active).Contains("active log"), "retention keeps 100 terminal runs plus active runs per project");
+        var matches = store.Runs(null, status: "completed", limit: 1000, search: "main");
+        var runPage = store.DiagnosticRunPage("main", "completed", 3);
+        Check(runPage.Page == 3 && runPage.TotalPages == (matches.Count + 24) / 25 &&
+            runPage.Items.SequenceEqual(matches.Skip(50).Take(25)), "numbered run pages use the same search and status filters");
         Check(store.Performance("project").Single(m => m.Configuration == keyA).TotalTokens == 30 && store.ReadReview(23) == "original review", "retention preserves statistics, reports and run metadata");
         for (var i = 0; i < 620; i++) store.AppendRunLog(active, "model", $"full-event-{i:D3}: " + new string('x', 1000));
         store.AppendRunLog(active, "journal", $"Review started / Ревью начато | run={active}");
@@ -138,6 +142,20 @@ static class RunHistoryChecks
         Check(store.RunLogText(active).Contains("active log") && store.Performance("project").Count == 2, "manual cleanup preserves active runs and model statistics");
         var recent = store.StartRun("project", root, "main", "recent", keyA);
         var unfinished = store.StartTool(recent, keyA, "git_diff", "{}", null).Id;
+        for (int i = 0; i < 51; i++) store.StartTool(recent, keyA, "git_file", "{}", null);
+        var lastCalls = store.DiagnosticCallPage(recent, "git_file", int.MaxValue);
+        Check(lastCalls is { Page: 2, TotalPages: 2 } && lastCalls.Items.Single().Number == 52 &&
+            store.DiagnosticCallPage(recent, "unknown", 1).TotalPages == 0, "call pages honor tool filters and clamp stale page numbers");
+        Sql($"""
+            WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<101)
+            INSERT INTO run_logs(run_id,time,kind,message)
+            SELECT {recent},'2026-01-01T10:00:02.2500000+00:00','model',
+                'MODEL response | status=completed' || char(10) || 'started: 2026-01-01T10:00:01.0000000+00:00; finish_reason: stop' FROM seq
+            """);
+        var lastReplies = store.DiagnosticResponsePage(recent, 3);
+        var historical = lastReplies.Items.Single();
+        Check(lastReplies.TotalPages == 3 && historical is { EstimatedReadMs: 1250, DurationMs: null } &&
+            store.ReadResponse(recent, historical.Id)?.EstimatedReadMs == 1250, "legacy read time and direct last-page navigation agree with the expanded response");
         store.RecoverInterruptedRuns();
         Check(store.Runs("project", limit: 1000).Single(r => r.Id == active).Status == "interrupted" && store.ToolCall(unfinished)!.Status == "interrupted", "host restart marks unfinished runs and calls interrupted");
         Check(Sql("PRAGMA foreign_key_check") is null, "all history and cleanup operations preserve foreign keys");

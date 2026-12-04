@@ -265,6 +265,9 @@ try
     var runId = (long)entries["items"]![0]!["runId"]!;
     var runPage = (await Get("review-runs?project=" + project.ProjectId)).AsArray();
     Check(runPage.Any(r => (long)r!["id"]! == runId && (string)r["status"]! == "completed"), "report and terminal run share a persisted run ID");
+    var numberedRuns = await Get($"diagnostics/runs?search={sha}&status=completed&page=1");
+    Check((int)numberedRuns["totalPages"]! >= 1 && (int)numberedRuns["page"]! == 1 &&
+        numberedRuns["items"]!.AsArray().Any(r => (long)r!["id"]! == runId), "diagnostics pagination returns matching runs and page links");
     Check((await http.GetStringAsync($"review-runs/{runId}/log")).Contains($"run={runId}"), "full run log is available independently of the visible tail");
     Check((bool)commitEntry["fullLogAvailable"]!, "report entry advertises retained log availability");
     using (var reportLog = await http.GetAsync($"report-entries/{entryId}/log"))

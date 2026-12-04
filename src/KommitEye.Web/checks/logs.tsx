@@ -12,6 +12,15 @@ const commits = Array.from({ length: 650 }, (_, i) => ({ sha: (i + 1).toString(1
   subject: `Fixture commit ${i + 1}`, message: `Fixture commit ${i + 1}\nFull message`, author: "Fixture", date: null }));
 window.fetch = async input => {
   const url = new URL(String(input), location.origin);
+  const page = Number(url.searchParams.get("page") || 1);
+  const run = {id: 42, subject: "Fixture run", sha: "abc123", branch: "main", repository: "repo", model: "fixture",
+    startedAt: "2026-01-01T10:00:00Z", status: "completed", durationMs: 4800, detailsRetained: true};
+  if (url.pathname === "/api/v1/diagnostics/runs") return Response.json({items: [run], page, totalPages: 4});
+  if (url.pathname === "/api/v1/diagnostics/runs/42") return Response.json({run, tools: [], requests: 1, missingUsage: 0, tokens: 10, input: 8, output: 2});
+  if (url.pathname.endsWith("/42/calls")) return Response.json({items: [], page: 1, totalPages: 0});
+  if (url.pathname.endsWith("/42/responses")) return Response.json({page, totalPages: 3, items: [
+    {id: page * 50, time: run.startedAt, finish: "stop", durationMs: page === 3 ? null : 4800, estimatedReadMs: page === 3 ? 3500 : null}
+  ]});
   if (url.pathname === "/api/v1/projects") return Response.json({ projects: [{projectId:"fixture",displayName:"Journal fixture"}], statuses:[], revision:0 });
   if (url.pathname === "/api/v1/usage") return Response.json(null);
   if (url.pathname.endsWith("/log")) return new Response("Raw journal fixture");
@@ -25,7 +34,7 @@ window.fetch = async input => {
   ]);
   if (url.pathname.endsWith("/tool-calls/fixture_001")) return Response.json({arguments:"{}",result:'{"lines":[1,2]}',error:null});
   const offset = Number(url.searchParams.get("offset") || 0);
-  return Response.json(url.pathname === "/api/v1/diagnostics/runs" ? [] : url.pathname === "/api/v1/diagnostics" ? { items: [], hasMore: false } :
+  return Response.json(url.pathname === "/api/v1/diagnostics" ? { items: [], hasMore: false } :
     { head: "fixture-head", commits: commits.slice(offset, offset + 100), hasMore: offset + 100 < commits.length });
 };
 const root = createRoot(document.getElementById("root")!);
@@ -72,7 +81,18 @@ async function run() {
     human.textContent!.includes('\n  "lines": [\n    1,'), "Show reasoning, decoded arguments and formatted tool result");
   toggle.click(); await nextPaint();
   check(log().textContent === "Raw journal fixture", "Turning off Human-view restores the raw journal");
-  status = "PASS: journal scrolling, Human-view switching, model text, reasoning, formatted tool arguments and results.";
+  flushSync(() => root.render(<Diagnostics/>)); await nextPaint();
+  const pageLink = (n: number) => [...document.querySelectorAll<HTMLAnchorElement>(".trace-pager a")].find(a => a.textContent === String(n))!;
+  pageLink(4).click(); await nextPaint();
+  check(pageLink(4).getAttribute("aria-current") === "page", "Run list jumps directly to the last page");
+  document.querySelector<HTMLButtonElement>(".review-title-button")!.click(); await nextPaint();
+  document.querySelectorAll<HTMLButtonElement>(".trace-toolbar .trace-tabs button")[1].click(); await nextPaint();
+  check(!!document.querySelector(".response-duration")?.textContent?.match(/4[.,]8/), "Measured response time is visible before expanding");
+  pageLink(3).click(); await nextPaint();
+  check(pageLink(3).getAttribute("aria-current") === "page" && location.search.includes("traceView=responses") &&
+    !!document.querySelector(".response-duration")?.textContent?.includes("≈"), "Response pages have direct links and label historical estimates");
+  window.history.replaceState(null, "", location.pathname);
+  status = "PASS: journal scrolling, Human-view, numbered page links, measured response times and legacy estimates.";
   render();
 }
 run().catch(error => { status = "FAIL: " + error.message; render(); });

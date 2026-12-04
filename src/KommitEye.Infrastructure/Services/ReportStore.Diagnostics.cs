@@ -1,16 +1,40 @@
 using System.Text.Json;
+using System.Globalization;
+using Microsoft.Data.Sqlite;
 
 namespace KommitEye.Services;
 
 public sealed record RunStatistics(ReviewRun Run, long Input, long Output, long Tokens, long Requests,
     long MissingUsage, IReadOnlyList<ToolPerformance> Tools);
 public sealed record CallRow(long Number, string CallId, string Tool, string StartedAt, string Status, double DurationMs, string? RetryOf);
-public sealed record ResponseRow(long Id, string Time, string Finish, long? DurationMs);
-public sealed record LoggedResponse(long Id, string Time, string Body, TokenUsage? Usage, int ToolCount, long? DurationMs, long? FirstDataMs);
+public sealed record DiagnosticPage<T>(List<T> Items, int Page, int TotalPages);
+public sealed record ResponseRow(long Id, string Time, string Finish, long? DurationMs, long? EstimatedReadMs);
+public sealed record LoggedResponse(long Id, string Time, string Body, TokenUsage? Usage, int ToolCount, long? DurationMs, long? FirstDataMs, long? EstimatedReadMs);
 public sealed record CallInspection(ToolCallDetail Call, LoggedResponse? Response);
 
 public sealed partial class ReportStore
 {
+    // The count and rows use the same filters and snapshot, including during retention cleanup.
+    private DiagnosticPage<T> ReadDiagnosticPage<T>(string select, string order, int? page, int size,
+        Func<SqliteDataReader, T> read, params (string Name, object? Value)[] parameters)
+    {
+        using var db = Open();
+        using var tx = page.HasValue ? db.BeginTransaction(deferred: true) : null;
+        int pages = 1, current = 1;
+        if (page.HasValue)
+        {
+            using var count = Command(db, tx, $"SELECT COUNT(*) FROM ({select})", parameters);
+            pages = (int)(((long)count.ExecuteScalar()! + size - 1) / size);
+            current = Math.Clamp(page.Value, 1, Math.Max(1, pages));
+        }
+        using var query = Command(db, tx, $"{select} ORDER BY {order} LIMIT $limit OFFSET $offset",
+            [.. parameters, ("$limit", size), ("$offset", (current - 1L) * size)]);
+        using var rows = query.ExecuteReader();
+        var items = new List<T>();
+        while (rows.Read()) items.Add(read(rows));
+        return new(items, current, pages);
+    }
+
     public RunStatistics? StatisticsForRun(long id)
     {
         var run = Runs(null, id: id).FirstOrDefault();
@@ -32,36 +56,28 @@ public sealed partial class ReportStore
         return new(run, row.GetInt64(0), row.GetInt64(1), row.GetInt64(2), row.GetInt64(3), row.GetInt64(4), tools);
     }
 
-    public List<CallRow> DiagnosticCalls(long run, long after, string? tool)
-    {
-        using var db = Open();
-        using var q = Command(db, null, """
-            SELECT number,call_id,tool,started_at,status,duration_ms,retry_of FROM tool_calls
-            WHERE run_id=$run AND number>$after AND ($tool IS NULL OR tool=$tool) ORDER BY number LIMIT 51
-            """, ("$run", run), ("$after", after), ("$tool", tool));
-        using var r = q.ExecuteReader();
-        var list = new List<CallRow>();
-        while (r.Read()) list.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDouble(5), r.IsDBNull(6) ? null : r.GetString(6)));
-        return list;
-    }
+    public List<CallRow> DiagnosticCalls(long run, long after, string? tool) => DiagnosticCallPage(run, tool, null, after).Items;
 
-    public List<ResponseRow> DiagnosticResponses(long run, long after)
-    {
-        using var db = Open();
-        using var q = Command(db, null, """
+    public DiagnosticPage<CallRow> DiagnosticCallPage(long run, string? tool, int? page, long after = 0) =>
+        ReadDiagnosticPage<CallRow>("""
+            SELECT number,call_id,tool,started_at,status,duration_ms,retry_of FROM tool_calls
+            WHERE run_id=$run AND number>$after AND ($tool IS NULL OR tool=$tool)
+            """, "number", page, page.HasValue ? 50 : 51,
+            r => new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetDouble(5), r.IsDBNull(6) ? null : r.GetString(6)),
+            ("$run", run), ("$after", after), ("$tool", tool));
+
+    public List<ResponseRow> DiagnosticResponses(long run, long after) => DiagnosticResponsePage(run, null, after).Items;
+
+    public DiagnosticPage<ResponseRow> DiagnosticResponsePage(long run, int? page, long after = 0) =>
+        ReadDiagnosticPage<ResponseRow>("""
             SELECT id,time,substr(message,1,1024) FROM run_logs
             WHERE run_id=$run AND id>$after AND kind='model' AND message GLOB 'MODEL response |*'
-            ORDER BY id LIMIT 51
-            """, ("$run", run), ("$after", after));
-        using var r = q.ExecuteReader();
-        var list = new List<ResponseRow>();
-        while (r.Read())
-        {
-            var header = ParseResponseHeader(r.GetString(2));
-            list.Add(new(r.GetInt64(0), r.GetString(1), header.Finish, header.DurationMs));
-        }
-        return list;
-    }
+            """, "id", page, page.HasValue ? 50 : 51, r =>
+            {
+                var time = r.GetString(1);
+                var header = ParseResponseHeader(r.GetString(2), time);
+                return new(r.GetInt64(0), time, header.Finish, header.DurationMs, header.EstimatedReadMs);
+            }, ("$run", run), ("$after", after));
 
     public CallInspection? InspectCall(string callId)
     {
@@ -130,29 +146,35 @@ public sealed partial class ReportStore
                 line.IndexOf('{') is var start && start >= 0)
                 usage = ParseUsage(line[start..]);
         }
-        var header = ParseResponseHeader(body);
-        return new(id, time, body, usage, calls, header.DurationMs, header.FirstDataMs);
+        var header = ParseResponseHeader(body, time);
+        return new(id, time, body, usage, calls, header.DurationMs, header.FirstDataMs, header.EstimatedReadMs);
     }
 
-    private static (string Finish, long? DurationMs, long? FirstDataMs) ParseResponseHeader(string body)
+    private static (string Finish, long? DurationMs, long? FirstDataMs, long? EstimatedReadMs) ParseResponseHeader(string body, string? loggedAt = null)
     {
         using var reader = new StringReader(body);
         reader.ReadLine();
         var line = reader.ReadLine();
         string finish = "";
-        long? total = null, first = null;
+        long? total = null, first = null, estimated = null;
+        string? started = null;
         if (line?.StartsWith("started: ", StringComparison.Ordinal) == true)
             foreach (var field in line.Split("; "))
             {
                 if (field.Split(": ", 2) is not [var key, var value]) continue;
                 if (key == "finish_reason") finish = value;
+                else if (key == "started") started = value;
                 else if (long.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms >= 0)
                 {
                     if (key == "duration_ms") total = ms;
                     if (key == "first_data_ms") first = ms;
                 }
             }
-        return (finish, total, first);
+        // Historical readers recorded their start after receiving HTTP headers and wrote the block on completion.
+        if (total == null && DateTimeOffset.TryParseExact(started, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
+            && DateTimeOffset.TryParseExact(loggedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) && end >= start)
+            estimated = (long)(end - start).TotalMilliseconds;
+        return (finish, total, first, estimated);
     }
 
     private static TokenUsage? ParseUsage(string value)

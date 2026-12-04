@@ -41,7 +41,10 @@
 .trace-inspect details { margin: 10px 0; }
 .trace-message h4, .trace-message h5 { margin: 12px 0 4px; }
 .trace-message p { color: var(--trace-muted); }
-.trace-pager { justify-content: flex-end; }
+.trace-pager { justify-content: flex-end; gap: 4px; }
+.trace-pager a { min-width: 2rem; padding: 5px 8px; border-radius: 4px; text-align: center; }
+.trace-pager a[aria-current=page] { background: #155c50; color: white; text-decoration: none; }
+.trace-row .response-duration { color: #155c50; }
 @media (max-width: 720px) {
   .trace-runs article { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 6px 12px; }
   .trace-runs article > div:first-child { grid-column: 1/-1; }

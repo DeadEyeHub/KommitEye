@@ -268,10 +268,15 @@ public sealed partial class ReportStore
     }
 
     public IReadOnlyList<ReviewRun> Runs(string? project, long? before = null, string? status = null, int limit = 100,
-        string? search = null, long? id = null)
-    {
-        using var db = Open();
-        using var command = Command(db, null, """
+        string? search = null, long? id = null) =>
+        ReadRunPage(project, before, status, limit, search, id, null).Items;
+
+    public DiagnosticPage<ReviewRun> DiagnosticRunPage(string? search, string? status, int page) =>
+        ReadRunPage(null, null, status, 25, search, null, page);
+
+    private DiagnosticPage<ReviewRun> ReadRunPage(string? project, long? before, string? status, int limit,
+        string? search, long? id, int? page) =>
+        ReadDiagnosticPage<ReviewRun>("""
             SELECT r.id,r.project_id,r.repository,r.branch,r.sha,COALESCE(m.model,''),COALESCE(r.model_key,''),
                 r.started_at,r.finished_at,r.status,r.error,r.details_retained,r.legacy,r.duration_ms,r.findings,
                 (SELECT subject FROM reviews WHERE run_id=r.id ORDER BY id DESC LIMIT 1) AS commit_title
@@ -281,16 +286,11 @@ public sealed partial class ReportStore
                 AND ($search='' OR instr(lower(r.sha),lower($search))>0 OR instr(lower(r.branch),lower($search))>0
                     OR instr(lower(r.repository),lower($search))>0 OR instr(lower(commit_title),lower($search))>0
                     OR cast(r.id as text)=$search)
-                ORDER BY r.id DESC LIMIT $limit
-            """, ("$project", project), ("$before", before), ("$status", status), ("$limit", limit),
-            ("$search", search?.Trim() ?? ""), ("$id", id));
-        using var rows = command.ExecuteReader();
-        var runs = new List<ReviewRun>();
-        while (rows.Read()) runs.Add(new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetString(4),
+            """, "r.id DESC", page, limit,
+            rows => new(rows.GetInt64(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetString(4),
             rows.GetString(5), rows.GetString(6), rows.GetString(7), rows.IsDBNull(8) ? null : rows.GetString(8), rows.GetString(9),
-            rows.IsDBNull(10) ? null : rows.GetString(10), rows.GetBoolean(11), rows.GetBoolean(12), rows.GetDouble(13), rows.GetInt32(14)) { Subject = rows.IsDBNull(15) ? null : rows.GetString(15) });
-        return runs;
-    }
+            rows.IsDBNull(10) ? null : rows.GetString(10), rows.GetBoolean(11), rows.GetBoolean(12), rows.GetDouble(13), rows.GetInt32(14)) { Subject = rows.IsDBNull(15) ? null : rows.GetString(15) },
+            ("$project", project), ("$before", before), ("$status", status), ("$search", search?.Trim() ?? ""), ("$id", id));
 
     public IReadOnlyList<RunLogEntry> RunLogs(long runId, long after = 0, string? callId = null, int limit = 500)
     {

@@ -192,14 +192,14 @@ api.MapGet("/jobs", (JobStore jobs) => jobs.List().Take(200));
 api.MapGet("/jobs/{id}", (string id, JobStore jobs) => jobs.List().FirstOrDefault(j => j.Id == id) is { } job ? Results.Ok(job) : Results.NotFound());
 api.MapGet("/reports", (ReportWriter reports) => reports.List());
 api.MapGet("/review-runs", (string? project, long? before, ReportStore store) => store.Runs(project, before));
-api.MapGet("/diagnostics/runs", (long? before, string? search, string? status, ReportStore store) =>
-    store.Runs(null, before, status, limit: 26, search: search));
+api.MapGet("/diagnostics/runs", (long? before, string? search, string? status, int? page, ReportStore store) =>
+    page.HasValue ? Results.Ok(store.DiagnosticRunPage(search, status, page.Value)) : Results.Ok(store.Runs(null, before, status, limit: 26, search: search)));
 api.MapGet("/diagnostics/runs/{id:long}", (long id, ReportStore store) =>
     store.StatisticsForRun(id) is { } stats ? Results.Ok(stats) : Results.NotFound());
-api.MapGet("/diagnostics/runs/{id:long}/calls", (long id, long? after, string? tool, ReportStore store) =>
-    store.DiagnosticCalls(id, after ?? 0, tool));
-api.MapGet("/diagnostics/runs/{id:long}/responses", (long id, long? after, ReportStore store) =>
-    store.DiagnosticResponses(id, after ?? 0));
+api.MapGet("/diagnostics/runs/{id:long}/calls", (long id, long? after, string? tool, int? page, ReportStore store) =>
+    page.HasValue ? Results.Ok(store.DiagnosticCallPage(id, tool, page)) : Results.Ok(store.DiagnosticCalls(id, after ?? 0, tool)));
+api.MapGet("/diagnostics/runs/{id:long}/responses", (long id, long? after, int? page, ReportStore store) =>
+    page.HasValue ? Results.Ok(store.DiagnosticResponsePage(id, page)) : Results.Ok(store.DiagnosticResponses(id, after ?? 0)));
 api.MapGet("/diagnostics/runs/{id:long}/responses/{entry:long}", (long id, long entry, ReportStore store) =>
     store.ReadResponse(id, entry) is { } response ? Results.Ok(response) : Results.NotFound());
 api.MapGet("/diagnostics/calls/{call}", (string call, ReportStore store) =>

@@ -27,7 +27,7 @@ internal sealed class PacketBudgetChecks(bool expireSearch) : HttpMessageHandler
                     automaticSearches++;
                     Thread.Sleep(1200);
                 }
-                if (expireToolSearch && message.StartsWith("Git command for tool") &&
+                if (expireToolSearch && message.StartsWith("Git command for call_id=") &&
                     message.Contains("\"started\"") && message.Contains("\"grep\""))
                 {
                     expireToolSearch = false;

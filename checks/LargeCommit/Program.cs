@@ -59,6 +59,7 @@ using (var session = await GitToolSession.CreateAsync(args[0], args[1], default)
 }
 
 await PacketBudgetChecks.RunAsync(args[0], args[2]);
+await TokenLimitRecoveryChecks.RunAsync(args[0], args[2]);
 await ToolCorrectionChecks.RunAsync(args[0], args[2]);
 await CrossFileResumeChecks.RunAsync(args[0], args[3]);
 await PacketTimeAndOutputChecks.RunAsync(args[0], args[1]);
@@ -74,7 +75,7 @@ foreach (var (packetLimit, reserve, finalLimit) in new[] { (8, 2, 2), (8, new Mo
     try
     {
         var report = await new ModelClient(http).ReviewAsync(profile, session, "test", "Review", default,
-            log: message => sawSearchTimeout |= message.Contains("Git command for tool") && message.Contains("\"grep\"") && message.Contains("timeout=137s"));
+            log: message => sawSearchTimeout |= message.StartsWith("Git command for call_id=") && message.Contains("\"grep\"") && message.Contains("timeout=137s"));
         if (!sawSearchTimeout) throw new Exception("Search command did not use the configured timeout.");
         if (finalLimit < 3 || handler.Requests != 3 || !session.ReadyForFinal || report != PacketHandler.Finding)
             throw new Exception("Final review lost packet findings or its independent budget.");

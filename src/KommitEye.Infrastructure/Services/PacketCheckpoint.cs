@@ -18,7 +18,7 @@ public sealed class PacketCheckpoint(string project, string repository, string b
     internal IReadOnlyList<PacketResult> Packets => _state!.Packets;
     internal int FinalBudget => _state!.FinalBudget;
     // Reuse validated packets when the final audit rules change.
-    private const int CurrentFinalVersion = 5;
+    private const int CurrentFinalVersion = 6;
     internal string? FinalReport => _state!.FinalVersion == CurrentFinalVersion ? _state.FinalReport : null;
     internal StreamCursor? Stream => _state!.Stream;
     public bool HasProgress => CompletedPackets > 0;

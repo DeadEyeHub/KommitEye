@@ -163,6 +163,7 @@ public sealed partial class ModelClient
         var observed = new ReviewSources();
         var receivedDiff = false;
         var emptyRecoveries = 0;
+        var lengthRecoveryRound = 0;
         var output = 0;
         var unresolvedErrors = new Dictionary<string, string>();
         bool correctionRequested = false;
@@ -291,6 +292,11 @@ public sealed partial class ModelClient
                 }
                 // Reminders belong to the outgoing request, not the persistent conversation.
                 var requestMessages = messages.ToList();
+                var recoveringFromLength = round == lengthRecoveryRound;
+                if (recoveringFromLength)
+                    requestMessages.Add(new { role = "user", content =
+                        "Your previous response reached the token limit without a report. Use the existing evidence to finish the review. " +
+                        "If required evidence is missing, obtain it with the Git tools before returning your report." });
                 if (roundLimit - round + 1 <= parameters.ReminderRequests)
                     requestMessages.Add(new { role = "user", content =
                         $"Review budget reminder: {roundLimit - round + 1} model requests remain INCLUDING this request (request {round} of {roundLimit}). " +
@@ -311,7 +317,7 @@ public sealed partial class ModelClient
                         ["stream_options"] = new { include_usage = true }
                     }.Concat(parameters.MaxTokens > 0
                         ? new Dictionary<string, object> { ["max_tokens"] = parameters.MaxTokens }
-                        : new Dictionary<string, object>()).ToDictionary(pair => pair.Key, pair => pair.Value))
+                        : new Dictionary<string, object>()).ToDictionary(pair => pair.Key, pair => pair.Value), disableThinking: recoveringFromLength)
                 };
                 var apiKey = ResolveApiKey(profile);
                 if (apiKey.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
@@ -446,10 +452,21 @@ public sealed partial class ModelClient
                     }
                     continue;
                 }
-                if (finish != "stop") throw new InvalidDataException("Model final response is incomplete; review not saved.");
                 var originalContent = message.TryGetProperty("content", out var finalContent) ? finalContent.GetString() ?? "" : "";
+                if (finish == "length" && string.IsNullOrWhiteSpace(originalContent))
+                {
+                    if (lengthRecoveryRound != 0 || round >= roundLimit)
+                        throw new InvalidDataException("Model reached the token limit without a report; no recovery request remains.");
+                    lengthRecoveryRound = round + 1;
+                    await SupplyMissingDiffAsync();
+                    log?.Invoke("Token limit reached without content or tool calls. Retrying once in the current review context with thinking disabled.");
+                    continue;
+                }
+                if (finish != "stop") throw new InvalidDataException("Model final response is incomplete; review not saved.");
                 if (string.IsNullOrWhiteSpace(originalContent))
                 {
+                    if (recoveringFromLength)
+                        throw new InvalidDataException("Token-limit recovery returned no report or tool calls; review incomplete.");
                     if (emptyRecoveries >= 1 || round >= roundLimit)
                     {
                         log?.Invoke($"Empty report recovery failed: attempts={emptyRecoveries}; requests={round}/{roundLimit}.");
@@ -647,6 +664,7 @@ public sealed partial class ModelClient
                         retriedTextToolCall = false;
                         verifyingVerdict = false;
                         emptyRecoveries = 0;
+                        lengthRecoveryRound = 0;
                         continue;
                     }
                 }
@@ -1045,9 +1063,9 @@ public sealed partial class ModelClient
         }
     }
 
-    private static JsonContent ChatContent(ModelParameters parameters, Dictionary<string, object> payload)
+    private static JsonContent ChatContent(ModelParameters parameters, Dictionary<string, object> payload, bool disableThinking = false)
     {
-        if (parameters.DisableThinking)
+        if (parameters.DisableThinking || disableThinking)
             payload["chat_template_kwargs"] = new { enable_thinking = false };
         return JsonContent.Create(payload);
     }

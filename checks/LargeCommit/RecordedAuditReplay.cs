@@ -19,10 +19,12 @@ internal sealed class RecordedAuditReplay(int run, bool badQuote) : HttpMessageH
             var report = await new ModelClient(http).ReviewAsync(new ModelProfile { Model = "fixture",
                 Endpoint = "https://fixture.invalid/v1" }, session, "test", "Review", default);
             var result = ReviewParser.Parse(report);
-            var expectedPending = run switch { 1 => badQuote ? 4 : 0, 2 => badQuote ? 4 : 1, _ => badQuote ? 5 : 4 };
+            // Run 2 proposes three differently worded duplicates without evidence of a shared cause.
+            var expectedPending = run switch { 1 => badQuote ? 4 : 0, 2 => badQuote ? 4 : 3, _ => badQuote ? 5 : 4 };
             var file = run == 3 ? "Fixtures/Dataset03.cs" : "Program.cs";
             var side = run == 3 ? "OLD" : "NEW";
             if (handler.pass != 2 || result.NeedsVerification.Count != expectedPending ||
+                (run == 2 && result.NeedsVerification.Count(f => f.Description.Contains("Explain the shared cause and consequence")) != 3) ||
                 (badQuote ? result.Findings.Count != 0 || !result.NeedsVerification.Any(f => f.File == file &&
                     f.Description.Contains($"Quote does not match {file}:4 ({side})")) :
                     result.Findings.Count != 1 || result.Findings[0].File != file ||

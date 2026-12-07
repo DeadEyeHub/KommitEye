@@ -77,6 +77,7 @@ public sealed partial class ModelClient
         public GitToolSession.ByteFacts? Bytes { get; set; }
         public string? References { get; set; }
         public string? Reason { get; set; }
+        public string? QuoteMismatch { get; set; }
         public string? Outcome { get; set; }
         public string? ConfirmedBlock { get; set; }
         public int? DuplicateOf { get; set; }
@@ -189,7 +190,7 @@ public sealed partial class ModelClient
             {
                 var matches = decisions.Where(d => d != null && d.Id == item.Id).Take(2).ToArray();
                 if (matches.Length != 1)
-                { item.Reason = $"Return only a JSON array with exactly one decision for id {item.Id}. Put explanations inside the evidence field."; continue; }
+                { item.Reason = item.QuoteMismatch ?? $"Return only a JSON array with exactly one decision for id {item.Id}. Put explanations inside the evidence field."; continue; }
                 var d = matches[0];
                 if (d.Action == "correct") d = d with { Action = "keep" }; // Legacy confirmation verb.
                 var hasEvidence = !string.IsNullOrWhiteSpace(d.Evidence);
@@ -214,7 +215,7 @@ public sealed partial class ModelClient
                 if (d.Action == "unsupported" && d.Contradicted == true && item.Bytes != null &&
                     (d.ExpectedBom != null && d.ExpectedBom != item.Bytes.Bom ||
                      d.ExpectedEndings != null && item.Bytes.Endings != null && d.ExpectedEndings != item.Bytes.Endings))
-                { item.Outcome = "unsupported"; continue; }
+                { item.QuoteMismatch = null; item.Outcome = "unsupported"; continue; }
                 if (d.Action is not ("keep" or "read" or "unsupported") || d.Side is not ("OLD" or "NEW") ||
                     string.IsNullOrWhiteSpace(d.File) || d.Line is not (> 0 and <= 2_000_000)) continue;
                 var line = d.Line.Value;
@@ -228,13 +229,14 @@ public sealed partial class ModelClient
                 var quote = d.Quote?.Trim();
                 var cited = !string.IsNullOrEmpty(quote) && code.Contains(quote, StringComparison.Ordinal) &&
                     quote.Length >= Math.Min(8, code.Length);
+                item.QuoteMismatch = cited ? null : $"Quote does not match {d.File}:{line} ({d.Side}).";
+                if (item.QuoteMismatch != null)
+                { item.Reason = item.QuoteMismatch; continue; }
                 if (d.Action == "unsupported")
                 {
-                    if (d.Contradicted == true && cited && !Unconfirmed.IsMatch(rationale)) item.Outcome = "unsupported";
+                    if (d.Contradicted == true && !Unconfirmed.IsMatch(rationale)) item.Outcome = "unsupported";
                     continue;
                 }
-                if (!cited)
-                { item.Reason = $"Quote does not match {d.File}:{line} ({d.Side})."; continue; }
                 if (d.Contradicted != false || string.IsNullOrWhiteSpace(d.Condition) || string.IsNullOrWhiteSpace(d.Consequence) ||
                     Unconfirmed.IsMatch(item.Original.Description) || Unconfirmed.IsMatch(rationale))
                 { item.Reason = "Confirmation lacks consistent line evidence, trigger or consequence. " + item.Reason; continue; }
@@ -289,7 +291,8 @@ public sealed partial class ModelClient
                     return current.Id != item.Id;
                 current = target;
             }
-            return current.Id != item.Id;
+            // An unverified citation cannot stand in for the other claims in its group.
+            return current.Id != item.Id && current.QuoteMismatch == null;
         }
     }
 }

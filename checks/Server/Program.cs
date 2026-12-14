@@ -214,8 +214,13 @@ try
     var models=await Get("models");
     var profile=models["profiles"]![0]!["profile"]!.Deserialize<ModelProfile>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     profile.Name="fixture";profile.Model="fixture";profile.Endpoint="http://127.0.0.1:1/v1";profile.ApiKey="fixture-secret";
+    profile.Parameters.Generation = GenerationOptions.RecommendedStages with { Effort = "low", PreserveThinking = false, MinP = 0, ThinkingSeconds = 90 };
     await Post("models",new {revision=(string)models["revision"]!,activeProfile="fixture",profiles=new[]{profile},clearKeys=Array.Empty<string>()});
     Check(!(await http.GetStringAsync("models")).Contains("fixture-secret"),"model API does not expose saved secret");
+    var savedModels = await Get("models");
+    Check(savedModels["generationPresets"]!.AsArray().Count == 4 && (string)savedModels["recommendedStages"]!["audit"]! == "low" &&
+        savedModels["profiles"]![0]!["profile"]!["parameters"]!["generation"]!.Deserialize<GenerationOptions>(JsonSerializerOptions.Web) == profile.Parameters.Generation,
+        "model API returns presets and preserves generation controls including false and zero");
     async Task SaveProfiles(string active, params ModelProfile[] profiles)
     {
         var current = await Get("models");

@@ -1,6 +1,6 @@
 # Server and web refactor
 
-KommitEye Service and Desktop are currently version 3.6.2. Both use the single
+KommitEye Service and Desktop use the single
 `Version` in `Directory.Build.props` and ship together in release `v<version>`.
 The existing WPF application remains a compatibility host. Service is now the LAN
 server plus the browser UI, not the WPF executable.
@@ -8,6 +8,38 @@ server plus the browser UI, not the WPF executable.
 The web interface defaults to English. Use **Language / Язык** below the navigation
 menu or on the sign-in screen to switch between English and Russian. The browser
 remembers your selection; existing saved language preferences remain unchanged.
+
+## Model generation in 5.1.0
+
+Open **Models → Response generation** in the browser or Desktop. For a Qwen 4
+endpoint published as `local_model`, start with **Balanced · low**. Select
+**Fast · off** to turn reasoning off explicitly. Save the profile before
+starting a review. The presets change the profile effort and sampling values.
+Under **Reasoning by stage**, **Use profile for all** clears previous overrides.
+**Use recommended levels** sets the following overrides.
+
+| Stage | Effort |
+| --- | --- |
+| Main review and cross-file review | high |
+| Packet review, finding audit and skip decision | low |
+| Format repair and connection test | off |
+
+Auto leaves the effort to the server. An explicit level uses
+`chat_template_kwargs.reasoning_effort`, including `off`. The legacy switch
+uses `enable_thinking=false` for older models. If an alias rejects that switch
+with a thinking conflict, KommitEye retries once with explicit `off` when the
+request budget permits. Select an explicit level to avoid the initial conflict
+after a restart. If a conflict persists, check the serving template and any
+proxy that injects either parameter.
+
+Both reasoning limits default to zero (disabled). The timer starts with the
+first streamed reasoning fragment. The character limit counts `reasoning`
+and `reasoning_content` together. Both stop at the first nonblank answer or
+tool call. A non-streaming response can only be checked for length on receipt.
+With retry enabled, exceeding a limit retries the same conversation once at
+`low` (or `off` from `low`). Existing request, response and time budgets
+still apply. Response details show the requested effort, time to the first
+answer or tool call, retry information and reasoning tokens when reported.
 
 ## Projects
 

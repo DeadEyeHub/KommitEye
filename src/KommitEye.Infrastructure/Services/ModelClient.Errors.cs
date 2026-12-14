@@ -64,6 +64,9 @@ public sealed partial class ModelClient
         var advice = kind switch
         {
             ReviewApiErrorKind.Authentication => "Check the API key and access permissions.",
+            ReviewApiErrorKind.Configuration when status == 400 && ThinkingConflict(lower) => Localization.Text(
+                "Conflicting thinking settings. Check server overrides and use only reasoning_effort for Qwen 4.",
+                "Конфликт настроек размышлений. Проверьте параметры сервера и используйте для Qwen 4 только reasoning_effort."),
             ReviewApiErrorKind.Configuration => "Check the endpoint, model name and request configuration.",
             ReviewApiErrorKind.ContextOverflow => "The request exceeds the model context; reduce the review context or select a larger-context model.",
             _ => ""
@@ -76,7 +79,7 @@ public sealed partial class ModelClient
     // Retry only the current request, keeping its conversation and the review's original deadline.
     private async Task<JsonDocument> SendReviewRequestAsync(HttpRequestMessage template, ModelProfile profile,
         CancellationToken token, Action<string>? log, Action<TokenUsage?>? usage,
-        Action? beforeRequest)
+        Action? beforeRequest, GenerationAttempt generation)
     {
         var payload = await template.Content!.ReadAsByteArrayAsync(token);
         for (var attempt = 0; ; attempt++)
@@ -90,7 +93,7 @@ public sealed partial class ModelClient
                 { Content = new ByteArrayContent(payload) };
                 foreach (var header in template.Headers) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 foreach (var header in template.Content.Headers) request.Content.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                return await ReadModelAttemptAsync(request, profile, token, log, usage);
+                return await ReadModelAttemptAsync(request, profile, token, log, usage, generation);
             }
             catch (ReviewApiException error) { failure = error; }
             catch (HttpRequestException error)
@@ -123,9 +126,9 @@ public sealed partial class ModelClient
     }
 
     private async Task<JsonDocument> ReadModelAttemptAsync(HttpRequestMessage request, ModelProfile profile,
-        CancellationToken token, Action<string>? log, Action<TokenUsage?>? usage)
+        CancellationToken token, Action<string>? log, Action<TokenUsage?>? usage, GenerationAttempt generation)
     {
-        var timing = new ModelRequestTiming(_timeProvider);
+        var timing = new ModelRequestTiming(_timeProvider) { Generation = generation };
         bool readingBody = false;
         try
         {
@@ -135,10 +138,16 @@ public sealed partial class ModelClient
             if (response.Headers.TryGetValues("x-request-id", out var ids))
                 log?.Invoke("API request ID: " + ReviewApiException.Sanitize(string.Join(", ", ids), ResolveApiKey(profile), 256));
             readingBody = true;
-            return await ModelResponseReader.ReadAsync(response.Content, log, token, usage, profile.Parameters, model: profile.Model, timing: timing);
+            var result = await ModelResponseReader.ReadAsync(response.Content, log, token, usage, profile.Parameters, model: profile.Model, timing: timing);
+            if (generation.Reason == "thinking_conflict" ||
+                timing.ResponseModel?.Contains("qwen4", StringComparison.OrdinalIgnoreCase) == true)
+                _effortTarget = new(profile.Endpoint, profile.Model);
+            return result;
         }
         catch (Exception error) when (!readingBody)
         {
+            if (error is ReviewApiException apiError && ThinkingConflict(apiError.ResponseExcerpt))
+                timing.StopReason = "thinking_conflict";
             // The body reader records partial responses itself. Record attempts that never reached it, before any retry delay.
             log?.Invoke($"MODEL response | response_id={Guid.NewGuid():N} | request_id=unavailable | model={profile.Model} | status=incomplete\n" +
                 timing.Header(null) + "\nusage: {\"usage\":null}\nerror: " + ReviewApiException.Sanitize(error.Message, ResolveApiKey(profile)));

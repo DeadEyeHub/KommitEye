@@ -22,6 +22,8 @@ public sealed class ModelProfile
 public sealed class ModelParameters
 {
     public bool DisableThinking { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public GenerationOptions? Generation { get; set; }
     [Range(1, 240), Display(Name = "Time per review phase (minutes)", Description = "Время на этап проверки (минуты)")]
     public int ReviewMinutes { get; set; } = 15;
     [Range(1, 1440), Display(Name = "Response inactivity threshold (minutes)", Description = "Порог отсутствия ответов (минуты)")]
@@ -68,9 +70,17 @@ public sealed class ModelParameters
     public int GitTreeTimeoutSeconds { get; set; } = 30;
     [Range(1, 3600), Display(Name = "git_search timeout (seconds)", Description = "Таймаут git_search (секунды)")]
     public int GitSearchTimeoutSeconds { get; set; } = 120;
-    public ModelParameters Clone() => (ModelParameters)MemberwiseClone();
+    public ModelParameters Clone()
+    {
+        var copy = (ModelParameters)MemberwiseClone();
+        if (Generation != null) copy.Generation = Generation with { };
+        return copy;
+    }
     public void Validate()
     {
+        Generation?.Validate();
+        if (DisableThinking && Generation?.Effort != null)
+            throw new ValidationException("Choose either legacy DisableThinking or reasoning_effort.");
         if (!double.IsFinite(Temperature) || !double.IsFinite(TopP))
             throw new ValidationException("Temperature and Top P must be finite numbers.");
         Validator.ValidateObject(this, new ValidationContext(this), true);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { GenerationSettings, generationKeys } from "./GenerationSettings";
 import { ModelDiscovery } from "./ModelDiscovery";
 import {
   t,
@@ -146,16 +147,9 @@ export function Models() {
                 "Use this model and its parameters for reviews in all projects. The selection applies after saving; the current review keeps its existing settings.",
               )}
             </p>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={!!profile.parameters.disableThinking}
-                onChange={(e) => setProfile({
-                  ...profile, parameters: { ...profile.parameters, disableThinking: e.target.checked },
-                })}
-              />
-              {t("Отключить размышления модели", "Disable model thinking")}
-            </label>
+            <GenerationSettings parameters={profile.parameters}
+              presets={data.generationPresets} recommended={data.recommendedStages}
+              set={(parameters) => setProfile({ ...profile, parameters })}/>
             <details>
               <summary>
                 {t(
@@ -167,7 +161,7 @@ export function Models() {
                 <ObjectFields
                   value={profile.parameters}
                   set={(parameters) => setProfile({ ...profile, parameters })}
-                  keys={Object.keys(profile.parameters).filter((key) => key !== "disableThinking")}
+                  keys={Object.keys(profile.parameters).filter((key) => !generationKeys.includes(key))}
                 />
               </div>
             </details>

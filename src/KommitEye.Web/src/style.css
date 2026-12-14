@@ -249,6 +249,21 @@ p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px 24px;
 }
+.generation {
+  margin-top: 24px;
+  border-top: 1px solid #d4ddd7;
+  padding-top: 4px;
+}
+.generation .buttons {
+  align-items: center;
+}
+.generation small {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.generation .check {
+  margin-top: 12px;
+}
 .model-discovery {
   margin: 18px 0 24px;
 }

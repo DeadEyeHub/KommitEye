@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { api } from "../api";
 import { duration, language, t } from "../ui";
 import { statusLabel } from "./RunHistory";
+import { stageNames } from "./GenerationSettings";
 import "./run-explorer.css";
 
 type Run = {
@@ -15,7 +16,9 @@ type CallRow = { number: number; callId: string; tool: string; startedAt: string
 type Call = CallRow & { arguments: string; result?: string; error?: string; providerCallId?: string };
 type ResponseTimes = { durationMs: number | null; estimatedReadMs: number | null };
 type ResponseRow = ResponseTimes & { id: number; time: string; finish: string };
-type ResponseDetail = ResponseTimes & { id: number; body: string; time: string; toolCount: number; firstDataMs: number | null; usage: {
+type Generation = { stage: string; effort: string; firstAnswerMs: number | null;
+  reasoningTokens: number | null; effortRetries: number; reason: string | null };
+type ResponseDetail = ResponseTimes & { generation?: Generation; id: number; body: string; time: string; toolCount: number; firstDataMs: number | null; usage: {
   total: number; input: number; output: number; hasInput: boolean; hasOutput: boolean;
 } | null };
 
@@ -186,6 +189,21 @@ function ResponseInspection({run, id, revision}: {run:number; id:number; revisio
   const {data,error} = useResource<ResponseDetail>(`/diagnostics/runs/${run}/responses/${id}`,revision);
   return data ? <Message response={data}/> : <Loading error={error}/>;
 }
+function GenerationDetails({data}: {data: Generation}) {
+  const stage = data.stage.charAt(0).toLowerCase() + data.stage.slice(1);
+  const reasons: Record<string, string> = {
+    thinking_characters: t("Лимит символов размышлений", "Reasoning character limit"),
+    thinking_seconds: t("Лимит времени размышлений", "Reasoning time limit"),
+    token_limit: t("Лимит токенов", "Token limit"),
+    thinking_conflict: t("Конфликт настроек размышлений", "Conflicting thinking settings"),
+  };
+  return <p>{stageNames()[stage]} · {t("Запрошенная глубина", "Requested effort")} {data.effort}
+    {data.firstAnswerMs != null && <> · {t("До текста или вызова", "First text or call")} {duration(data.firstAnswerMs)}</>}
+    {data.reasoningTokens != null && <> · {t("Токены размышлений", "Reasoning tokens")} {number(data.reasoningTokens)}</>}
+    {" · "}{t("Повторов со снижением глубины", "Lower-effort retries")} {data.effortRetries}
+    {data.reason && <> · {reasons[data.reason] ?? data.reason}</>}
+  </p>;
+}
 function Message({response}: {response:ResponseDetail}) {
   const usage = response.usage;
   const sections = response.body.replace(/\r\n/g, "\n").split(/\n\n(content|reasoning_content|reasoning|tool_calls):\n/);
@@ -194,6 +212,7 @@ function Message({response}: {response:ResponseDetail}) {
   return <div className="trace-message"><h4>{t("Ответ модели", "Model response")}</h4>
     <p><ResponseDuration timing={response}/>
       {response.firstDataMs != null && <> · {t("до первых данных", "until first data")}: {duration(response.firstDataMs)}</>}</p>
+    {response.generation && <GenerationDetails data={response.generation}/>}
     <p>{t("Токены запроса", "Request tokens")}: {usage ? `${number(usage.total)} · ${t("вход", "in")} ${usage.hasInput ? number(usage.input) : "—"} / ${t("выход", "out")} ${usage.hasOutput ? number(usage.output) : "—"}` : t("нет данных", "unavailable")}
       {response.toolCount > 1 && <> · {t("вызовов в этом ответе", "calls in this response")}: {response.toolCount}</>}</p>
     {sections.slice(1).map((part,i) => i % 2 === 0 ? <Fragment key={i}><h5>{titles[part]}</h5><pre>{sections[i+2]?.trim()}</pre></Fragment> : null)}

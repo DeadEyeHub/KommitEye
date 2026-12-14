@@ -66,6 +66,11 @@ class Program
         endpoint.Text = "https://draft.example.invalid/v1";
         Call("RestoreSavedSettings", "models");
         Check(endpoint.Text == savedEndpoint, "model edits canceled without saving");
+        var generation = KommitEye.Models.GenerationOptions.RecommendedStages with
+            { Effort = "xhigh", PreserveThinking = false, TopK = 20, MinP = 0, ThinkingSeconds = 30, FrequencyPenalty = -0.5 };
+        Call("ShowParameters", new KommitEye.Models.ModelParameters { Generation = generation });
+        Check(((KommitEye.Models.ModelParameters)Call("ReadParameters")!).Generation == generation, "desktop generation controls round trip");
+        Call("RestoreSavedSettings", "models");
         _ = Field<MailNotifications>("_mail").DisposeAsync();
         var mail = new MailNotifications(root, _ => {}, startWorker:false, providers:[new Provider("gmail"), new Provider("outlook")]);
         Set("_mail", mail); Call("BuildMailPanel");

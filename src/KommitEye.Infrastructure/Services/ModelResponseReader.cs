@@ -10,7 +10,13 @@ public sealed class ModelRequestTiming(TimeProvider clock)
 {
     private readonly long _start = clock.GetTimestamp();
     private readonly DateTimeOffset _startedAt = clock.GetUtcNow();
-    private long? _firstDataMs, _durationMs;
+    internal GenerationAttempt? Generation { get; init; }
+    internal TimeProvider Clock => clock;
+    internal long? ReasoningTokens { get; set; }
+    internal string? ResponseModel { get; set; }
+    internal string? StopReason { get; set; }
+    private long? _firstDataMs, _durationMs, _firstAnswerMs;
+    internal void ReceivedAnswer() => _firstAnswerMs ??= _durationMs ?? ElapsedMs;
     private long ElapsedMs => (long)clock.GetElapsedTime(_start).TotalMilliseconds;
     internal void ReceivedData() => _firstDataMs ??= ElapsedMs;
     internal void Finished() => _durationMs ??= ElapsedMs;
@@ -18,7 +24,8 @@ public sealed class ModelRequestTiming(TimeProvider clock)
     internal string Header(string? finish)
     {
         Finished();
-        return FormattableString.Invariant($"started: {_startedAt:O}; duration_ms: {_durationMs}; first_data_ms: {_firstDataMs}; finish_reason: {finish ?? "unavailable"}");
+        var reason = StopReason ?? (finish == "length" ? "token_limit" : Generation?.Reason);
+        return FormattableString.Invariant($"started: {_startedAt:O}; duration_ms: {_durationMs}; first_data_ms: {_firstDataMs}; finish_reason: {finish ?? "unavailable"}; stage: {Generation?.Stage}; reasoning_effort: {Generation?.Effort ?? "auto"}; first_answer_ms: {_firstAnswerMs}; reasoning_tokens: {ReasoningTokens}; effort_retries: {Generation?.Reductions ?? 0}; thinking_reason: {reason}");
     }
 }
 
@@ -60,6 +67,54 @@ public static class ModelResponseReader
         using var capturedUsage = new UsageCapture(usage);
         timing ??= new ModelRequestTiming(TimeProvider.System);
         var streaming = content.Headers.ContentType?.MediaType == "text/event-stream";
+        var seconds = parameters.Generation?.ThinkingSeconds ?? 0;
+        var characters = parameters.Generation?.ThinkingCharacters ?? 0;
+        using var timeout = seconds > 0 && streaming
+            ? new CancellationTokenSource(Timeout.InfiniteTimeSpan, timing.Clock) : null;
+        using var linked = timeout == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
+        var readToken = linked?.Token ?? token;
+        var thinking = false;
+        var answered = false;
+        long thinkingLength = 0;
+
+        void Observe(JsonElement delta)
+        {
+            if (answered) return;
+            readToken.ThrowIfCancellationRequested();
+            if (characters > 0 || (timeout != null && !thinking))
+            {
+                if (delta.TryGetProperty("reasoning", out var reasoningPart) && reasoningPart.ValueKind == JsonValueKind.String)
+                    thinkingLength += reasoningPart.GetString()!.Length;
+                if (delta.TryGetProperty("reasoning_content", out var alternate) && alternate.ValueKind == JsonValueKind.String)
+                    thinkingLength += alternate.GetString()!.Length;
+            }
+            if (characters > 0 && thinkingLength > characters)
+                throw new ThinkingLimitException("thinking_characters",
+                    $"Reasoning before the first answer exceeded {characters} characters.");
+            if ((delta.TryGetProperty("content", out var part) && part.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(part.GetString())) ||
+                (delta.TryGetProperty("tool_calls", out var tools) && tools.ValueKind == JsonValueKind.Array && tools.GetArrayLength() > 0))
+            {
+                answered = true;
+                timeout?.CancelAfter(Timeout.InfiniteTimeSpan);
+                timing.ReceivedAnswer();
+            }
+            else if (!thinking && thinkingLength > 0)
+            {
+                thinking = true;
+                timeout?.CancelAfter(TimeSpan.FromSeconds(seconds));
+            }
+        }
+
+        void ReadUsage(JsonElement root)
+        {
+            capturedUsage.Read(root);
+            if (root.TryGetProperty("usage", out var usageValue) && usageValue.ValueKind == JsonValueKind.Object &&
+                usageValue.TryGetProperty("completion_tokens_details", out var details) && details.ValueKind == JsonValueKind.Object &&
+                details.TryGetProperty("reasoning_tokens", out var count) && count.ValueKind == JsonValueKind.Number &&
+                count.TryGetInt64(out var tokens) && tokens >= 0)
+                timing.ReasoningTokens = tokens;
+        }
         var body = new StringBuilder();
         var line = new StringBuilder();
         var data = new StringBuilder();
@@ -93,7 +148,7 @@ public static class ModelResponseReader
                 model = modelValue.GetString();
             if (document.RootElement.TryGetProperty("usage", out var usageValue) && usageValue.ValueKind == JsonValueKind.Object)
                 responseUsage = JsonNode.Parse(usageValue.GetRawText());
-            capturedUsage.Read(document.RootElement);
+            ReadUsage(document.RootElement);
             if (document.RootElement.TryGetProperty("error", out _)) throw new InvalidDataException("Model stream returned an error; inspect Log.");
             foreach (var choice in document.RootElement.GetProperty("choices").EnumerateArray())
             {
@@ -113,6 +168,7 @@ public static class ModelResponseReader
                     continue;
                 }
                 var delta = choice.GetProperty("delta");
+                Observe(delta);
                 // SSE comments, empty keepalives and usage trailers do not indicate model progress.
                 if (new[] { "content", "reasoning", "reasoning_content" }.Any(field =>
                         delta.TryGetProperty(field, out var part) && part.ValueKind == JsonValueKind.String && part.GetString()!.Length > 0) ||
@@ -163,7 +219,7 @@ public static class ModelResponseReader
             using var reader = new StreamReader(stream);
             var buffer = new char[4096];
             int count;
-            while ((count = await reader.ReadAsync(buffer.AsMemory(), token)) > 0)
+            while ((count = await reader.ReadAsync(buffer.AsMemory(), readToken)) > 0)
             {
                 timing.ReceivedData();
                 // Successful responses are logged once after assembly. Partial text and
@@ -195,11 +251,11 @@ public static class ModelResponseReader
                 }
             }
             timing.Finished();
-            token.ThrowIfCancellationRequested();
+            readToken.ThrowIfCancellationRequested();
             if (!streaming)
             {
                 var document = JsonDocument.Parse(body.ToString());
-                capturedUsage.Read(document.RootElement);
+                ReadUsage(document.RootElement);
                 try
                 {
                     if (document.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String) responseId = id.GetString();
@@ -212,6 +268,7 @@ public static class ModelResponseReader
                         foreach (var call in returnedCalls.EnumerateArray()) calls.Add(calls.Count, JsonNode.Parse(call.GetRawText())!.AsObject());
                     if (first.TryGetProperty("finish_reason", out var finishValue) && finishValue.ValueKind == JsonValueKind.String) finish = finishValue.GetString();
                     jsonDecoded = true;
+                    Observe(returned);
                     foreach (var choice in document.RootElement.GetProperty("choices").EnumerateArray())
                     {
                         var returnedMessage = choice.GetProperty("message");
@@ -270,13 +327,21 @@ public static class ModelResponseReader
             completed = true;
             return assembled;
         }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && timeout?.IsCancellationRequested == true)
+        {
+            timing.StopReason = "thinking_seconds";
+            failure = $"Reasoning before the first answer exceeded {seconds} seconds.";
+            throw new ThinkingLimitException(timing.StopReason, failure);
+        }
         catch (Exception error)
         {
+            if (error is ThinkingLimitException limit) timing.StopReason = limit.Reason;
             failure = error.GetType().Name + ": " + error.Message;
             throw;
         }
         finally
         {
+            timing.ResponseModel = model;
             if (log is not null)
             {
                 var status = completed && finish is not ("length" or "content_filter") ? "completed" : "incomplete";

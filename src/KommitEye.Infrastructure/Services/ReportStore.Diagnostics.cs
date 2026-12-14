@@ -9,7 +9,10 @@ public sealed record RunStatistics(ReviewRun Run, long Input, long Output, long 
 public sealed record CallRow(long Number, string CallId, string Tool, string StartedAt, string Status, double DurationMs, string? RetryOf);
 public sealed record DiagnosticPage<T>(List<T> Items, int Page, int TotalPages);
 public sealed record ResponseRow(long Id, string Time, string Finish, long? DurationMs, long? EstimatedReadMs);
-public sealed record LoggedResponse(long Id, string Time, string Body, TokenUsage? Usage, int ToolCount, long? DurationMs, long? FirstDataMs, long? EstimatedReadMs);
+public sealed record LoggedResponse(long Id, string Time, string Body, TokenUsage? Usage, int ToolCount, long? DurationMs, long? FirstDataMs, long? EstimatedReadMs,
+    GenerationMetrics? Generation = null);
+public sealed record GenerationMetrics(string? Stage, string Effort, long? FirstAnswerMs, long? ReasoningTokens,
+    long EffortRetries, string? Reason);
 public sealed record CallInspection(ToolCallDetail Call, LoggedResponse? Response);
 
 public sealed partial class ReportStore
@@ -147,34 +150,43 @@ public sealed partial class ReportStore
                 usage = ParseUsage(line[start..]);
         }
         var header = ParseResponseHeader(body, time);
-        return new(id, time, body, usage, calls, header.DurationMs, header.FirstDataMs, header.EstimatedReadMs);
+        return new(id, time, body, usage, calls, header.DurationMs, header.FirstDataMs, header.EstimatedReadMs, header.Generation);
     }
 
-    private static (string Finish, long? DurationMs, long? FirstDataMs, long? EstimatedReadMs) ParseResponseHeader(string body, string? loggedAt = null)
+    private static (string Finish, long? DurationMs, long? FirstDataMs, long? EstimatedReadMs, GenerationMetrics? Generation) ParseResponseHeader(string body, string? loggedAt = null)
     {
         using var reader = new StringReader(body);
         reader.ReadLine();
         var line = reader.ReadLine();
         string finish = "";
         long? total = null, first = null, estimated = null;
-        string? started = null;
+        string? started = null, stage = null, effort = null, reason = null;
+        long? answer = null, reasoningTokens = null;
+        long retries = 0;
         if (line?.StartsWith("started: ", StringComparison.Ordinal) == true)
             foreach (var field in line.Split("; "))
             {
                 if (field.Split(": ", 2) is not [var key, var value]) continue;
                 if (key == "finish_reason") finish = value;
                 else if (key == "started") started = value;
+                else if (key == "stage") stage = value;
+                else if (key == "reasoning_effort") effort = value;
+                else if (key == "thinking_reason") reason = value;
                 else if (long.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms >= 0)
                 {
                     if (key == "duration_ms") total = ms;
                     if (key == "first_data_ms") first = ms;
+                    if (key == "first_answer_ms") answer = ms;
+                    if (key == "reasoning_tokens") reasoningTokens = ms;
+                    if (key == "effort_retries") retries = ms;
                 }
             }
         // Historical readers recorded their start after receiving HTTP headers and wrote the block on completion.
         if (total == null && DateTimeOffset.TryParseExact(started, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
             && DateTimeOffset.TryParseExact(loggedAt, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) && end >= start)
             estimated = (long)(end - start).TotalMilliseconds;
-        return (finish, total, first, estimated);
+        return (finish, total, first, estimated, effort == null ? null :
+            new GenerationMetrics(stage, effort, answer, reasoningTokens, retries, reason));
     }
 
     private static TokenUsage? ParseUsage(string value)

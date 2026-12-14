@@ -19,7 +19,9 @@ static class ModelResponseLogChecks
     {
         var logs = new List<string>();
         var stream = Event(new { reasoning = "Hello" }) + Event(new { reasoning = " мир\n" }) +
-            Event(new { content = "NO_" }) + Event(new { content = "BUGS" }, "stop") + "data: [DONE]\n\n";
+            Event(new { content = "NO_" }) + Event(new { content = "BUGS" }, "stop") +
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":9,\"total_tokens\":21,\"completion_tokens_details\":{\"reasoning_tokens\":5}}}\n\n" +
+            "data: [DONE]\n\n";
         using (var content = Content(stream, chunk: 1))
         using (var result = await ModelResponseReader.ReadAsync(content, logs.Add, default))
         {
@@ -112,6 +114,7 @@ static class ModelResponseLogChecks
         store.AppendRunLog(run, "model", completeBlock);
         var summary = store.DiagnosticResponses(run, 0).Single();
         var timed = store.ReadResponse(run, summary.Id)!;
+        Check(timed.Generation is { ReasoningTokens: 5, FirstAnswerMs: >= 0, Effort: "auto" }, "response log retains reasoning usage and time to answer");
         Check(summary.Finish == "stop" && timed.FirstDataMs is >= 0 && timed.DurationMs >= timed.FirstDataMs &&
             summary.DurationMs == timed.DurationMs && store.HumanJournal("project", null)!.Single().DurationMs == timed.DurationMs,
             "response timing survives storage, diagnostics and the human journal");

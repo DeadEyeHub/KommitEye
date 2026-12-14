@@ -18,7 +18,15 @@ public sealed class SettingsApi(ConfigurationStore configuration, ModelClient mo
         api.MapPost("/models/test", async (ModelProfile profile, SettingsApi settings, CancellationToken token) =>
         {
             if (profile.ApiKey.Length == 0) profile.ApiKey = configurationKey(settings.configuration, profile.Name);
-            await settings.model.TestConnectionAsync(profile, token); return Results.Ok();
+            try
+            {
+                await settings.model.TestConnectionAsync(profile, token);
+                return Results.Ok();
+            }
+            catch (Exception error) when (error is ReviewApiException { Kind: ReviewApiErrorKind.Configuration } or ThinkingLimitException)
+            {
+                return Results.BadRequest(new { error = error.Message });
+            }
         });
         api.MapPost("/models/discover", async (ModelProfile profile, SettingsApi settings, CancellationToken token) =>
         {
@@ -51,6 +59,7 @@ public sealed class SettingsApi(ConfigurationStore configuration, ModelClient mo
     {
         var models = configuration.LoadModels();
         return new { revision = Revision(models), activeProfile = models.ActiveProfile, defaultProfile = new ModelProfile(),
+            generationPresets = GenerationPreset.All, recommendedStages = GenerationOptions.RecommendedStages,
             profiles = models.Profiles.Select(p => new { profile = Redact(p), apiKeyConfigured = p.ApiKey.Length > 0 }) };
     }
     private static ModelProfile Redact(ModelProfile profile) { var copy = profile.Clone(); copy.ApiKey = ""; return copy; }

@@ -181,7 +181,7 @@ public sealed partial class ModelClient
             AuditDecision[] decisions;
             try
             {
-                var answer = await SendRepairAsync(profile, AuditInstructions, evidence, token, log, usage, beforeRequest);
+                var answer = await SendRepairAsync(profile, AuditInstructions, evidence, token, log, usage, beforeRequest, stage: GenerationStage.Audit);
                 decisions = JsonSerializer.Deserialize<AuditDecision[]>(UnwrapReport(answer), JsonSerializerOptions.Web) ?? [];
             }
             catch (Exception error) when (error is JsonException or ReviewFormatException)

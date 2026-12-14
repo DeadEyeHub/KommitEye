@@ -39,7 +39,8 @@ public sealed class PacketCheckpoint(string project, string repository, string b
         // Optional reference lookups can time out independently on each run at the same SHA.
         var evidence = new { plan.Parent, plan.Map, Packets = plan.Packets.Select(p => new { p.Path, p.Patch }) };
         var limits = profile.Parameters;
-        var settings = new { limits.DisableThinking, limits.Temperature, limits.TopP, limits.MaxTokens };
+        object settings = new { limits.DisableThinking, limits.Temperature, limits.TopP, limits.MaxTokens };
+        if (limits.Generation != null) settings = new { settings, limits.Generation };
         var streaming = plan.StreamPaths.Length > 0;
         var fingerprint = streaming ? Fingerprint(5, new { evidence, plan.StreamPaths }, settings) : Fingerprint(3, evidence, settings);
         if (File.Exists(_path))

@@ -32,6 +32,7 @@ if (args.Contains("--deadlines"))
     await DeadlineChecks.RunAsync(repo, git, config);
     return;
 }
+await GenerationChecks.RunAsync(repo, sha, config);
 await ApiErrorChecks.RunAsync(repo, git, config);
 
 async Task<string> Git(params string[] args)

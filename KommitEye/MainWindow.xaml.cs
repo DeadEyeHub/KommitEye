@@ -126,9 +126,11 @@ public partial class MainWindow : Window
     private void ShowParameters(ModelParameters parameters)
     {
         _editingParameters = parameters.Clone();
-        DisableThinkingCheckBox.IsChecked = parameters.DisableThinking;
+        ShowGeneration(parameters);
         ParametersGrid.ItemsSource = typeof(ModelParameters).GetProperties()
-            .Where(p => p.Name is not nameof(ModelParameters.MaxTokens) and not nameof(ModelParameters.SnapshotMb) and not nameof(ModelParameters.DisableThinking))
+            .Where(p => p.Name is not (nameof(ModelParameters.MaxTokens) or nameof(ModelParameters.SnapshotMb)
+                or nameof(ModelParameters.DisableThinking) or nameof(ModelParameters.Generation)
+                or nameof(ModelParameters.Temperature) or nameof(ModelParameters.TopP)))
             .Select(p => new ParameterRow
             { Property = p, Value = Convert.ToString(p.GetValue(parameters), CultureInfo.InvariantCulture)! }).ToList();
     }
@@ -138,7 +140,7 @@ public partial class MainWindow : Window
         ParametersGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         ParametersGrid.CommitEdit(DataGridEditingUnit.Row, true);
         var result = _editingParameters.Clone();
-        result.DisableThinking = DisableThinkingCheckBox.IsChecked == true;
+        ReadGeneration(result);
         foreach (var row in ParametersGrid.Items.OfType<ParameterRow>())
         {
             try { row.Property.SetValue(result, Convert.ChangeType(row.Value.Trim().Replace(',', '.'), row.Property.PropertyType, CultureInfo.InvariantCulture)); }
@@ -158,6 +160,7 @@ public partial class MainWindow : Window
         _reportWriter.Store.RecoverInterruptedRuns();
         _configuration.InitializeProjects();
         _mail = new MailNotifications(AppPaths.DataDirectory, message => { _mailLog.Append(message); _applicationLog.Append(message); });
+        BuildGenerationPanel();
         ShowParameters(new ModelParameters());
 
         InitializeProjectRuntimes();
@@ -286,7 +289,7 @@ public partial class MainWindow : Window
 
     private void ApplyLanguage()
     {
-        DisableThinkingCheckBox.Content = Localization.Text("Disable model thinking", "Отключить размышления модели");
+        RefreshGenerationLanguage();
         RefreshSettingsMenu();
         RenderProjectButtons();
         SaveCustomPromptButton.Content = Localization.Text("Save custom prompt", "Сохранить свой промпт");

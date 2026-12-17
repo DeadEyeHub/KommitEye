@@ -93,7 +93,8 @@ public sealed class AuthorMailWorker(ReportStore reports, AuthorAccess access, M
             if (notice.Kind == "review")
             {
                 var detail = reports.AuthorDetail(long.Parse(notice.Payload), email);
-                if (detail is null) { reports.CompletePortalNotice(notice.Id); continue; }
+                if (detail is null || !mailSettings.ShouldNotifyAuthor(detail.Review.FindingCount))
+                { reports.CompletePortalNotice(notice.Id); continue; }
                 var review = detail.Review;
                 recipients = email;
                 subject = $"[KommitEye] {review.Project} / {review.Sha[..Math.Min(8, review.Sha.Length)]} — проверка завершена / review completed";

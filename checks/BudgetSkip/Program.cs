@@ -79,6 +79,48 @@ await Git("update-ref", "refs/remotes/origin/last-skip", shas[3]);
     } finally { await runner.StopAsync(); }
 }
 Console.WriteLine("PASS final remote-tracking commit skip continues polling");
+// Use a local upstream so the normal fetch/fast-forward path runs without network access.
+await Git("remote", "add", "fixture", repo);
+await Git("checkout", "-b", "local-review", shas[1]);
+await Git("config", "branch.local-review.remote", "fixture");
+await Git("config", "branch.local-review.merge", "refs/heads/main");
+{
+    var settings = new AppSettings { RepositoryPath = repo, BranchRef = "refs/heads/local-review", PullEnabled = true, UpdateSubmodulesAfterAdvance = false };
+    var git = new GitService();
+    var identity = await git.GetRepositoryIdentityAsync(repo, default);
+    var state = new StateStore();
+    using var http = new HttpClient(new FixtureHandler("api-failure"));
+    var runner = new ReviewRunner(git, new ModelClient(http), new ConfigurationStore(), state, new ReportWriter());
+    var profile = new ModelProfile { Model = "fixture", Endpoint = "https://fixture.invalid/v1", Parameters = new() { MaxRetries = 0 } };
+    async Task FailAt(string sha, bool advances)
+    {
+        runner.Start(settings, profile);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (runner.IsRunning) await Task.Delay(20, timeout.Token);
+        await runner.StopAsync();
+        Check(runner.FailedCommit == sha && runner.SkipAdvancesBranch == advances, "unexpected failed target: " + runner.FailureReason);
+    }
+    await state.SetStartCommitAsync(identity.CommonGitDirectory, settings.BranchRef, shas[0], default);
+    await FailAt(shas[0], false);
+    await runner.SkipFailedCommitAsync(settings, shas[0], default);
+    Check((await state.GetReviewPositionAsync(identity.CommonGitDirectory, settings.BranchRef, default)).PendingStart == shas[1],
+        "skip during local replay keeps the next pending commit");
+    await FailAt(shas[1], false);
+    await runner.SkipFailedCommitAsync(settings, shas[1], default);
+    await FailAt(shas[2], true);
+    var dirty = Path.Combine(repo, "untracked.txt");
+    await File.WriteAllTextAsync(dirty, "local edit");
+    try { await runner.SkipFailedCommitAsync(settings, shas[2], default); throw new Exception("Dirty fast-forward accepted"); }
+    catch (GitException) { }
+    Check(await Git("rev-parse", "HEAD") == shas[1] && await state.GetCursorAsync(identity.CommonGitDirectory, settings.BranchRef, default) == shas[1],
+        "dirty checkout blocks both branch and cursor advancement");
+    File.Delete(dirty);
+    await runner.SkipFailedCommitAsync(settings, shas[2], default);
+    Check(await Git("rev-parse", "HEAD") == shas[2] && await state.GetCursorAsync(identity.CommonGitDirectory, settings.BranchRef, default) == shas[2],
+        "confirmed skip advances only to the failed commit");
+}
+await Git("checkout", "main");
+Console.WriteLine("PASS manual skip during local replay and fast-forward");
 // The full diff exceeds 16,000 characters, but the host supplies it in smaller packets.
 Environment.SetEnvironmentVariable("KOMMITEYE_DATA_DIR", Path.Combine(root, "limits"));
 await File.WriteAllTextAsync(Path.Combine(repo, "file.txt"), new string('x', 30000));

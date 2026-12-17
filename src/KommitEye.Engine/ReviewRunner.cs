@@ -16,6 +16,12 @@ public sealed class ReviewRunner
     private Task? _runTask;
     private Task? _stopTask;
     private bool _manualReviewActive;
+    private bool _skipping;
+    private sealed record FailedTarget(string WorkTree, string Repository, string Branch, string Sha,
+        (string? Cursor, string? PendingStart) Position, string? AdvanceFrom, string? NextReplay);
+    private FailedTarget? _failedTarget;
+    public string? FailedCommit => _failedTarget?.Sha;
+    public bool SkipAdvancesBranch => _failedTarget?.AdvanceFrom is not null;
     private string _activeCommit = string.Empty;
     private int _remaining;
     private string? _stopReason;
@@ -94,9 +100,10 @@ public sealed class ReviewRunner
     {
         lock (_lifecycleLock)
         {
-            if (_runTask is { IsCompleted: false } || _stopTask is not null || _manualReviewActive)
+            if (_runTask is { IsCompleted: false } || _stopTask is not null || _manualReviewActive || _skipping)
                 return false;
 
+            _failedTarget = null;
             _updatedSettings = null; _updatedProfile = null;
             _stopReason = null;
             _diagnosticSettings = settings;
@@ -143,10 +150,11 @@ public sealed class ReviewRunner
     {
         lock (_lifecycleLock)
         {
-            if (_runTask is { IsCompleted: false } || _stopTask is not null || _manualReviewActive)
+            if (_runTask is { IsCompleted: false } || _stopTask is not null || _manualReviewActive || _skipping)
                 throw new InvalidOperationException(Localization.Text(
                     "Stop automatic monitoring before reviewing a selected commit.",
                     "Остановите автоматическую проверку перед проверкой выбранного коммита."));
+            _failedTarget = null;
             _manualReviewActive = true;
             _diagnosticSettings = settings;
             _failureDiagnostics.Clear();
@@ -395,8 +403,9 @@ public sealed class ReviewRunner
                 replay.AddRange(await _git.GetCommitsAfterAsync(repositoryPath, position.PendingStart, localHead, cancellationToken));
             }
             SetRemaining(replay.Count + advancing.Count);
-            foreach (var oldSha in replay)
-                await ProcessCommitAsync(repositoryPath, identity.CommonGitDirectory, branch, oldSha, profile, cancellationToken);
+            for (var i = 0; i < replay.Count; i++)
+                await ProcessCommitAsync(repositoryPath, identity.CommonGitDirectory, branch, replay[i], profile, cancellationToken,
+                    nextReplay: replay.ElementAtOrDefault(i + 1));
             Publish(Log, Localization.Format("Local baseline {0}; fetched tip {1}; commits to review and advance: {2}.",
                 "Локальная точка старта {0}; полученная вершина {1}; коммитов для проверки и продвижения: {2}.", Short(localHead), Short(fetchedTarget), advancing.Count));
             foreach (var nextSha in advancing)
@@ -468,13 +477,27 @@ public sealed class ReviewRunner
         ModelProfile profile,
         CancellationToken cancellationToken,
         string? advanceFrom = null,
-        bool updateSubmodulesAfterAdvance = true)
+        bool updateSubmodulesAfterAdvance = true,
+        string? nextReplay = null)
     {
         lock (_lifecycleLock) if (!_manualReviewActive) profile = _updatedProfile?.Clone() ?? profile;
-        var skips = await _stateStore.GetConsecutiveBudgetSkipsAsync(repositoryIdentity, branch, cancellationToken);
         using var checkpoint = CreateCheckpoint(repositoryIdentity, branch, sha);
-        var result = await AnalyzeAndReportAsync(
-            repositoryPath, repositoryIdentity, branch, sha, profile, false, checkpoint, cancellationToken);
+        var position = await _stateStore.GetReviewPositionAsync(repositoryIdentity, branch, cancellationToken);
+        ReviewResult result;
+        try
+        {
+            result = await AnalyzeAndReportAsync(
+                repositoryPath, repositoryIdentity, branch, sha, profile, false, checkpoint, cancellationToken);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested && error is not ModelSchedulePauseException)
+        {
+            // Only a failed automatic review can be skipped. Fetch, checkout and cursor errors cannot.
+            _failedTarget = new(repositoryPath, repositoryIdentity, branch, sha, position, advanceFrom, nextReplay);
+            throw;
+        }
+        int? skips = result.Failure is null && result.UnstructuredResponse is null ? 0 : null;
+        if (result.BudgetSkipped)
+            skips = await _stateStore.GetConsecutiveBudgetSkipsAsync(repositoryIdentity, branch, cancellationToken) + 1;
         if (advanceFrom is not null)
         {
             await _git.AdvanceBranchAsync(repositoryPath, branch, advanceFrom, sha, cancellationToken, updateSubmodulesAfterAdvance);
@@ -484,7 +507,6 @@ public sealed class ReviewRunner
                 "Локальная ветка {0} продвинута: {1} → {2}.", branch, Short(advanceFrom), Short(sha)));
         }
         Emit(ReviewStage.SavingCursor, profile, sha);
-        skips = result.BudgetSkipped ? skips + 1 : result.Failure is null && result.UnstructuredResponse is null ? 0 : skips;
         await _stateStore.SetCursorAsync(repositoryIdentity, branch, sha, cancellationToken, skips);
         checkpoint.Complete();
         if (result.Failure is not null)
@@ -500,6 +522,50 @@ public sealed class ReviewRunner
             "Commit {0} reviewed, findings: {1}.",
             "Коммит {0} проверен, замечаний: {1}.",
             Short(sha), result.Findings.Count));
+    }
+
+    public async Task SkipFailedCommitAsync(AppSettings settings, string sha, CancellationToken token)
+    {
+        FailedTarget target;
+        lock (_lifecycleLock)
+        {
+            if (_runTask is { IsCompleted: false } || _stopTask is not null || _manualReviewActive || _skipping ||
+                _failedTarget is null || _failedTarget.Sha != sha)
+                throw new InvalidOperationException(Localization.Text("No matching failed review.", "Нет подходящей проверки с ошибкой."));
+            _skipping = true;
+            target = _failedTarget;
+        }
+        try
+        {
+            var identity = await _git.GetRepositoryIdentityAsync(settings.RepositoryPath, token);
+            var branch = await _git.ResolveBranchAsync(settings.RepositoryPath, settings.BranchRef, token);
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!identity.CommonGitDirectory.Equals(target.Repository, comparison) || !identity.WorkTreeRoot.Equals(target.WorkTree, comparison) ||
+                branch != target.Branch || await _stateStore.GetReviewPositionAsync(target.Repository, branch, token) != target.Position)
+                throw new InvalidOperationException(Localization.Text("Repository or review position changed.", "Репозиторий или позиция проверки изменились."));
+
+            if (target.AdvanceFrom is { } previous)
+            {
+                if (!settings.PullEnabled) throw new InvalidOperationException("Local branch advancement is disabled.");
+                await _git.AdvanceBranchAsync(target.WorkTree, branch, previous, sha, token, settings.UpdateSubmodulesAfterAdvance);
+            }
+            else
+            {
+                var head = await _git.GetBranchHeadAsync(target.WorkTree, branch, token);
+                if (!await _git.IsAncestorAsync(target.WorkTree, sha, head, token) ||
+                    target.NextReplay is { } pending && !await _git.IsAncestorAsync(target.WorkTree, pending, head, token))
+                    throw new InvalidOperationException(Localization.Text("Branch history changed.", "История ветки изменилась."));
+            }
+            // Local fetch mode resumes from the local tip unless an explicit replay is pending.
+            if (target.NextReplay is { } next)
+                await _stateStore.SetStartCommitAsync(target.Repository, branch, next, CancellationToken.None, resetBudgetSkips: false);
+            else
+                await _stateStore.SetCursorAsync(target.Repository, branch, sha, CancellationToken.None);
+            _failedTarget = null;
+            Publish(Log, Localization.Format("Commit {0} manually skipped after a failed review on {1}.",
+                "Коммит {0} пропущен вручную после ошибки проверки в ветке {1}.", sha, branch));
+        }
+        finally { lock (_lifecycleLock) _skipping = false; }
     }
 
     private PacketCheckpoint CreateCheckpoint(string repository, string branch, string sha) =>

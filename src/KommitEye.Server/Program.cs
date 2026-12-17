@@ -171,6 +171,8 @@ api.MapGet("/usage", (ProjectCoordinator coordinator) => coordinator.Usage());
 api.MapPost("/repositories/branches", async (RepositoryRequest request, CancellationToken token) => await new GitService().GetBranchesAsync(request.Path, token));
 api.MapPost("/projects/{id}/start-commit", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
 { await coordinator.SetStartCommitAsync(id, request.Sha ?? throw new ArgumentException("SHA required.")); return Results.Ok(); });
+api.MapPost("/projects/{id}/skip-commit", async (string id, SkipCommitRequest request, ProjectCoordinator coordinator, CancellationToken token) =>
+{ await coordinator.SkipFailedCommitAsync(id, request.JobId, request.Sha, token); return Results.NoContent(); });
 api.MapPost("/projects", async (ProjectUpdate request, ProjectCoordinator coordinator) => { RepositoryApi.ValidateMode(request.Settings); await coordinator.SaveProjectAsync(request.Settings, request.Revision); return Results.Ok(); });
 api.MapPost("/projects/{id}/delete", async (string id, ProjectDelete request, ProjectCoordinator coordinator) => { await coordinator.DeleteProjectAsync(id, request.Revision); return Results.Ok(); });
 api.MapPost("/projects/{id}/start", async (string id, StartRequest request, ProjectCoordinator coordinator) =>
@@ -311,6 +313,7 @@ public sealed record LoginRequest(string Password);
 public sealed record ProjectUpdate(long Revision, AppSettings Settings);
 public sealed record ProjectDelete(long Revision);
 public sealed record TrustRepeatRequest(string Path, string Sha, string RequestKey);
+public sealed record SkipCommitRequest(string JobId, string Sha);
 public sealed record StartRequest(string RequestKey, string? Sha, bool ResetSkipCounter = false);
 public sealed record OAuthRequest(string Configuration);
 public sealed record RepositoryRequest(string Path);

@@ -19,6 +19,8 @@ import {
 } from "../ui";
 export function Projects({ tick }: { tick: number }) {
   const [startConfirmation, setStartConfirmation] = useState<Data | null>(null);
+  const [skipConfirmation, setSkipConfirmation] = useState<Data | null>(null);
+  const [skipping, setSkipping] = useState(false);
   const [starting, setStarting] = useState(false);
   const [selection, setSelection] = useState(0);
   const [now, setNow] = useState(Date.now);
@@ -300,6 +302,11 @@ export function Projects({ tick }: { tick: number }) {
                               ? t("Остановить", "Stop")
                               : t("Запустить", "Start")}
                           </Action>
+                          {status.skipJobId && !status.running && status.status === "failed" && (
+                            <button onClick={() => setSkipConfirmation({ ...status, name: p.displayName || p.repositoryPath, branch: p.branchRef })}>
+                              {t("Пропустить коммит", "Skip commit")}
+                            </button>
+                          )}
                           {status.submoduleTrustPath && !status.running && status.retrySha && <Action onClick={async () => {
                             await api(`/projects/${p.projectId}/trust-and-repeat`, { path: status.submoduleTrustPath, requestKey: requestId(), sha: status.retrySha });
                             await load();
@@ -402,6 +409,33 @@ export function Projects({ tick }: { tick: number }) {
             </section>
           )}
         </>
+      )}
+      {skipConfirmation && (
+        <Modal titleId="skip-commit-title" onClose={() => { if (!skipping) setSkipConfirmation(null); }}>
+          <h2 id="skip-commit-title">{t("Пропустить коммит", "Skip commit")} {skipConfirmation.commit.slice(0, 12)}?</h2>
+          <p>{skipConfirmation.name} · {skipConfirmation.branch}</p>
+          {skipConfirmation.skipAdvancesBranch && <p>{t(
+            "Локальная ветка и рабочая копия обновятся до этого коммита.",
+            "The local branch and working copy will advance to this commit.",
+          )}</p>}
+          <p>{t(
+            "Проект останется остановленным. Нажмите «Запустить», чтобы продолжить со следующего коммита.",
+            "The project will stay stopped. Press Start to continue with the next commit.",
+          )}</p>
+          <div className="buttons">
+            <button autoFocus disabled={skipping} onClick={() => setSkipConfirmation(null)}>{t("Отмена", "Cancel")}</button>
+            <Action onClick={async () => {
+              setSkipping(true);
+              try {
+                await api(`/projects/${skipConfirmation.projectId}/skip-commit`, {
+                  jobId: skipConfirmation.skipJobId, sha: skipConfirmation.commit,
+                });
+                setSkipConfirmation(null);
+                await load();
+              } finally { setSkipping(false); }
+            }}>{t("Пропустить коммит", "Skip commit")}</Action>
+          </div>
+        </Modal>
       )}
       {startConfirmation && (
         <Modal titleId="start-reset-title" onClose={() => { if (!starting) setStartConfirmation(null); }}>

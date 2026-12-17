@@ -158,6 +158,10 @@ await using (var mail = new MailNotifications(failureRoot, logs.Add, startWorker
     mail.Enqueue(failed with { Failed = false, FindingCount = 1 });
     await mail.ProcessOnceAsync(default);
     Check(delivered.Count == 2 && delivered[1].Recipients.Contains("author@example.invalid"), "successful retry sends normal report with author");
+    mail.Enqueue(failed with { Sha = "possible-only", Failed = false, NeedsVerificationCount = 1 });
+    await mail.ProcessOnceAsync(default);
+    Check(delivered.Count == 3 && delivered[2].Recipients == "recipient@example.invalid",
+        "unverified issues with zero findings still reach configured recipients without adding the author");
     settings.Recipients = ""; mail.SaveSettings(settings);
     mail.Enqueue(failed with { Sha = "author-only" });
     Check(mail.Counts().Pending == 0, "failure never falls back to author when primary recipients are empty");

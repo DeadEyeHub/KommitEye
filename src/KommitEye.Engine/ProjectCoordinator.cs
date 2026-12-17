@@ -150,6 +150,33 @@ public sealed class ProjectCoordinator : IAsyncDisposable
         return await StartAsync(projectId, sha, requestKey, token, expectedRepository: repository, reviewBranch: branch);
     }
 
+    private void CheckRepositoryAvailable(Runtime runtime, string workTree, string repository, string branch, bool allBranches = false)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (_runtimes.Values.Any(r => r != runtime && r.Status.Running &&
+            (r.WorkTree.Equals(workTree, comparison) || r.Identity.Equals(repository, comparison) &&
+            (r.Branch == branch || allBranches || r.Job?.Kind == "review-all-branches"))))
+            throw new InvalidOperationException("This repository/worktree is already running in another project.");
+    }
+
+    public async Task SkipFailedCommitAsync(string id, string jobId, string sha, CancellationToken token)
+    {
+        await _commands.WaitAsync(token);
+        try
+        {
+            var runtime = _runtimes.GetValueOrDefault(id) ?? throw new KeyNotFoundException("Project not found.");
+            var status = runtime.Status;
+            if (status.Running || status.Status != "failed" || status.SkipJobId is null || status.SkipJobId != jobId || status.Commit != sha)
+                throw new InvalidOperationException("The failed review has changed. Refresh the project.");
+            CheckRepositoryAvailable(runtime, runtime.WorkTree, runtime.Identity, runtime.Branch);
+            var project = _configuration.LoadProjects().Projects.Single(p => p.ProjectId == id);
+            await runtime.Runner.SkipFailedCommitAsync(project, sha, token);
+            lock (_stateGate) runtime.Status = new(id, "stopped", sha, "idle", false, null, null);
+            Changed?.Invoke(new(id, "status", "", DateTimeOffset.UtcNow));
+        }
+        finally { _commands.Release(); }
+    }
+
     public async Task<ReviewJob> StartAsync(string id, string? sha, string requestKey, CancellationToken token = default,
         bool manualStart = false, bool resetSkipCounter = false, bool allBranches = false, string? expectedRepository = null, string? reviewBranch = null)
     {
@@ -180,11 +207,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             if (expectedRepository != null && !string.Equals(expectedRepository, identity.CommonGitDirectory,
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidOperationException("The project repository has changed since this review.");
-            if (_runtimes.Values.Any(r => r != runtime && r.Status.Running &&
-                (r.WorkTree.Equals(identity.WorkTreeRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
-                r.Identity.Equals(identity.CommonGitDirectory, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) &&
-                (r.Branch == branch || allBranches || r.Job?.Kind == "review-all-branches"))))
-                throw new InvalidOperationException("This repository/worktree is already running in another project.");
+            CheckRepositoryAvailable(runtime, identity.WorkTreeRoot, identity.CommonGitDirectory, branch, allBranches);
             runtime.WorkTree = identity.WorkTreeRoot; runtime.Identity = identity.CommonGitDirectory; runtime.Branch = branch;
             if (manualStart && sha is null)
             {
@@ -200,7 +223,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             var job = new ReviewJob(Guid.NewGuid().ToString("N"), id, requestKey, sha ?? "", kind, "running", DateTimeOffset.UtcNow);
             _jobs.Save(job); runtime.Job = job;
             runtime.Cancellation?.Dispose(); runtime.Cancellation = new();
-            lock (_stateGate) runtime.Status = runtime.Status with { SubmoduleTrustPath = null, RetrySha = null, Running = true, Status = "starting", Stage = "idle", NextRun = null, Remaining = null };
+            lock (_stateGate) runtime.Status = new(id, "starting", "", "idle", true, null, null);
             runtime.Task = Task.Run(async () =>
             {
                 using var language = Localization.UseLanguage(project.Language);
@@ -222,7 +245,13 @@ public sealed class ProjectCoordinator : IAsyncDisposable
                 {
                     await runtime.Runner.StopAsync();
                     _jobs.Save(job with { Status = status, Error = error, FinishedAt = DateTimeOffset.UtcNow });
-                    lock (_stateGate) runtime.Status = runtime.Status with { Running = false, Status = status, NextRun = null };
+                    var failedCommit = status == "failed" && job.Kind == "monitor" ? runtime.Runner.FailedCommit : null;
+                    lock (_stateGate) runtime.Status = runtime.Status with
+                    {
+                        Running = false, Status = status, NextRun = null,
+                        Commit = failedCommit ?? runtime.Status.Commit, SkipJobId = failedCommit is null ? null : job.Id,
+                        SkipAdvancesBranch = failedCommit != null && runtime.Runner.SkipAdvancesBranch
+                    };
                     Changed?.Invoke(new(id, "finished", status, DateTimeOffset.UtcNow));
                 }
             });
@@ -309,6 +338,7 @@ public sealed class ProjectCoordinator : IAsyncDisposable
             var head = await runtime.Git.GetBranchHeadAsync(settings.RepositoryPath, branch, default);
             if (!await runtime.Git.IsAncestorAsync(settings.RepositoryPath, commit, head, default)) throw new ArgumentException("Commit is not in the selected branch.");
             await _state.SetStartCommitAsync(identity.CommonGitDirectory, branch, commit, default);
+            lock (_stateGate) runtime.Status = runtime.Status with { SkipJobId = null, SkipAdvancesBranch = false };
         }
         finally { _commands.Release(); }
     }

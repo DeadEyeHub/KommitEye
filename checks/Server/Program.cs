@@ -333,6 +333,8 @@ try
     await Post("mail/smtp",new {revision=(string)smtp["revision"]!,settings=smtp["settings"],password="fixture-mail-secret",clearPassword=false,activate=true});
     Check(!(await http.GetStringAsync("mail/smtp")).Contains("fixture-mail-secret"),"SMTP API does not expose password");
     var monitoring = await Post($"projects/{project.ProjectId}/start",new {requestKey=Guid.NewGuid().ToString()});
+    Check((await http.PostAsJsonAsync($"projects/{project.ProjectId}/skip-commit", new { jobId = (string)monitoring!["id"]!, sha })).StatusCode == HttpStatusCode.Conflict,
+        "skip endpoint rejects a running review");
     await Post("logout",new {});
     await Post("login",new {password="1"});
     Check((await Get("projects"))["statuses"]![0]!["running"]!.GetValue<bool>(),"signing out does not stop server monitoring");

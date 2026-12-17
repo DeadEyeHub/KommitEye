@@ -90,6 +90,15 @@ limit. The button is disabled when no log was recorded or its details were clear
 or expired. `GET /api/v1/report-entries/{id}/log` requires administrator access and
 returns 404 if the log is no longer available, including for stale download links.
 
+If monitoring stops on a failed commit, **Start** retries it. To move past it,
+choose **Skip commit / Пропустить коммит** and confirm the SHA. The project
+stays stopped until you press **Start**. The failed job remains in history.
+For local branches awaiting a fast-forward, the confirmation warns that the
+working copy will advance. Normal Git safety checks still apply.
+The administrator command `POST /api/v1/projects/{id}/skip-commit` requires
+the current failure's `jobId` and full `sha` from the project status
+(`skipJobId` and `commit`).
+
 **Review all branches / Запустить все ветки** in the selected project's panel
 queues the latest commit of every known local and remote-tracking branch.
 It captures the branch tips when the batch starts, excludes symbolic aliases,
@@ -308,8 +317,9 @@ invalidates outstanding codes and existing author sessions. An additional server
 limit of 30 authentication requests per IP per minute protects the public endpoints.
 
 Configure an active mail provider in **Mail**. **Send to author** sends separate
-portal invitations for completed reviews, including reviews without findings;
-the clean-review switch continues to control ordinary recipient reports.
+portal invitations for completed reviews. With **Send clean reviews** off,
+authors only receive reviews with at least one finding. Reviews with zero
+findings remain visible in the portal.
 Failed analysis notifications remain administrator-only. **Notify administrator
 about false positives** is off by default and requires explicit recipients.
 It sends a finding, author email, comment and report link when a finding transitions

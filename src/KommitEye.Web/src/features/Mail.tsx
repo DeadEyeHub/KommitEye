@@ -141,7 +141,10 @@ export function Mail() {
               </select>
             </Field>
           </div>
-          <p className="muted">{t("При включённом кабинете автор получает отдельное письмо после каждой завершённой проверки. «Без багов» управляет обычными отчётами получателям. Уведомления о ложных срабатываниях отправляются указанным ниже получателям.", "When the portal is enabled, authors receive a separate email after each completed review. Clean-review notifications control regular recipient reports. False-positive alerts go to the configured recipients.")}</p>
+          <p className="muted">{t(
+            "При включённом кабинете автор получает отдельное письмо. Чтобы автору приходили и проверки без багов, включите «Отправлять при отсутствии замечаний». Уведомления о ложных срабатываниях получают указанные адресаты.",
+            "When the portal is enabled, authors receive a separate email. Enable “Send clean reviews” to notify authors about reviews with zero findings. False-positive alerts go to the configured recipients.",
+          )}</p>
           <label className="check">
             <input
               type="checkbox"

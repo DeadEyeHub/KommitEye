@@ -142,9 +142,19 @@ try
     var portal = await Get(admin, "author-settings");
     await Post(admin, "author-settings", new { revision = (long)portal["revision"]!, settings = settings with { PublicUrl = origin.ToString() } });
     Seed(new string('d', 40), "a@example.invalid", false);
-    var invitation = await smtp.WaitFor(m => m.Subject?.Contains("dddddddd") == true);
-    Check(invitation.To.Mailboxes.Single().Address == "a@example.invalid" && invitation.HtmlBody?.Contains("/author?review=") == true,
-        "completed clean review sends a separate author invitation even when clean admin notifications are off");
+    Seed(new string('e', 40), "b@example.invalid");
+    var invitation = await smtp.WaitFor(m => m.Subject?.Contains("eeeeeeee") == true);
+    Check(invitation.To.Mailboxes.Single().Address == "b@example.invalid" && invitation.HtmlBody?.Contains("/author?review=") == true,
+        "reviews with findings still send a separate author invitation");
+    Check(!smtp.HasSubject("dddddddd") && !reports.PendingPortalNotices().Any(n => n.Kind == "review"),
+        "clean review is consumed without mailing the author when clean notifications are off");
+    mailSettings.SendWithoutBugs = true;
+    mail = await Get(admin, "mail/smtp");
+    await Post(admin, "mail/smtp", new { revision = (string)mail["revision"]!, settings = mailSettings, activate = true });
+    Seed(new string('f', 40), "b@example.invalid", false);
+    var clean = await smtp.WaitFor(m => m.Subject?.Contains("ffffffff") == true);
+    Check(clean.To.Mailboxes.Single().Address == "b@example.invalid" && !smtp.HasSubject("dddddddd"),
+        "enabling clean notifications sends new clean invitations without replaying suppressed mail");
     Check((await author.GetAsync("author/reviews")).StatusCode == HttpStatusCode.Unauthorized, "anonymous author API denied");
     await Post(author, "author/auth/request", new { email = "a@example.invalid" });
     var codeMail = await smtp.WaitFor(m => m.Subject?.Contains("Sign-in code") == true);
@@ -234,6 +244,7 @@ sealed class FixtureSmtp : IDisposable
         }
         catch (OperationCanceledException) { }
     }
+    public bool HasSubject(string text) => _messages.Any(m => m.Subject?.Contains(text) == true);
     public async Task<MimeMessage> WaitFor(Func<MimeMessage, bool> predicate)
     {
         for (var i = 0; i < 150; i++) { var result = _messages.FirstOrDefault(predicate); if (result is not null) return result; await Task.Delay(100); }

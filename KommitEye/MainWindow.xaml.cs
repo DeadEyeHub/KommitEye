@@ -385,6 +385,7 @@ public partial class MainWindow : Window
         RecentJournalLabel.Text = Localization.Text("Recent journal entries", "Последние записи журнала");
         ClearJournalButton.Content = Localization.Text("Clear journal", "Очистить журнал");
         StartButton.Content = Localization.Text("Start", "Старт");
+        SkipCommitButton.Content = Localization.Text("Skip commit", "Пропустить коммит");
         StopButton.Content = Localization.Text("Stop", "Стоп");
         OpenReportButton.Content = Localization.Text("Open report", "Открыть отчет");
         ClearReportButton.Content = Localization.Text("Clear report", "Очистить отчёт");
@@ -1049,6 +1050,38 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void SkipCommit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_switchingProject || !CanChangeReviewPosition() || _runner.FailedCommit is not { } sha) return;
+        var warning = _runner.SkipAdvancesBranch ? Localization.Text(
+            "The local branch and working copy will advance to this commit.\n",
+            "Локальная ветка и рабочая копия обновятся до этого коммита.\n") : "";
+        var prompt = Localization.Format(
+            "Skip commit {0} on {1}?\n{2}Press Start to continue with the next commit.",
+            "Пропустить коммит {0} в ветке {1}?\n{2}Нажмите «Старт», чтобы продолжить со следующего коммита.",
+            sha[..12], _selectedBranch, warning);
+        if (System.Windows.MessageBox.Show(this, prompt, SkipCommitButton.Content.ToString(),
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        _settingStartCommit = true;
+        SetRepositoryControls(false);
+        StartButton.IsEnabled = _trayStartItem.Enabled = ReviewCommitButton.IsEnabled = false;
+        UpdateStartCommitButton();
+        try
+        {
+            var settings = ReadSettingsFromForm();
+            await ReserveProjectScopeAsync(settings);
+            if (_exitRequested) return;
+            await _runner.SkipFailedCommitAsync(settings, sha, CancellationToken.None);
+            SetStatus(Localization.Format("Commit {0} skipped", "Коммит {0} пропущен", sha[..12]));
+        }
+        catch (Exception exception) { ShowError(exception.Message); }
+        finally
+        {
+            _settingStartCommit = false;
+            SetRunningControls(_runner.IsRunning);
+        }
+    }
+
     private async void Start_Click(object sender, RoutedEventArgs e) => await StartReviewAsync();
 
     private async Task StartReviewAsync()
@@ -1299,18 +1332,23 @@ public partial class MainWindow : Window
         SshKeyPathTextBox.Text.Trim(),
         PlinkPathTextBox.Text.Trim());
 
-    private bool CanSetStartCommit() =>
+    private bool CanChangeReviewPosition() =>
         !_exitRequested &&
         _repositoryReady &&
         !_runner.IsRunning &&
         _manualReviewTask is not { IsCompleted: false } &&
         !_settingStartCommit &&
-        !_startingReview &&
+        !_startingReview;
+
+    private bool CanSetStartCommit() => CanChangeReviewPosition() &&
         (_repositoryWasKnown || _testedRepositoryIdentity == GetRepositoryTestIdentity());
 
     private void UpdateStartCommitButton()
     {
         SetStartCommitButton.IsEnabled = CanSetStartCommit();
+        SkipCommitButton.Visibility = CanChangeReviewPosition() && _runner.FailedCommit != null &&
+            _activeRuntime.Branch == _selectedBranch && _activeRuntime.Identity.Equals(_repositoryCommonGitDirectory, StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SetStatus(string status)

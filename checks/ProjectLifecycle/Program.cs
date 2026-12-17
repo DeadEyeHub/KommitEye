@@ -167,8 +167,35 @@ await using (var failedCoordinator = new ProjectCoordinator(configuration, new M
     while (jobs.List().Single(j => j.Id == failedJob.Id).Status == "running") await Task.Delay(20, timeout.Token);
     var savedJob = jobs.List().Single(j => j.Id == failedJob.Id);
     Check(savedJob.Status == "failed" && savedJob.Error!.Contains("report_groups"), "server records automatic failure as failed rather than completed");
+    async Task<ProjectStatus> Status() => (await failedCoordinator.SnapshotAsync()).Statuses.Single(s => s.ProjectId == enabled.ProjectId);
+    while ((await Status()).Running) await Task.Delay(20, timeout.Token);
+    Check((await Status()).SkipJobId == failedJob.Id && (await Status()).Commit == firstPending && !(await Status()).SkipAdvancesBranch,
+        "only the failed monitoring commit is offered for skipping");
+    async Task RejectSkip(string jobId, string sha)
+    {
+        try { await failedCoordinator.SkipFailedCommitAsync(enabled.ProjectId, jobId, sha, timeout.Token); }
+        catch (InvalidOperationException) { return; }
+        throw new Exception("Stale skip accepted");
+    }
+    await RejectSkip(Guid.NewGuid().ToString(), firstPending);
+    await RejectSkip(failedJob.Id, await Git("rev-parse", "HEAD"));
+    Check(await state.GetReviewPositionAsync(identity.CommonGitDirectory, enabled.BranchRef, default) == positionAfterFailure,
+        "stale job and wrong SHA cannot move the queue");
+    await failedCoordinator.SkipFailedCommitAsync(enabled.ProjectId, failedJob.Id, firstPending, timeout.Token);
+    await RejectSkip(failedJob.Id, firstPending);
+    Check((await Status()).SkipJobId is null && (await Status()).Status == "stopped" &&
+        await new StateStore().GetReviewPositionAsync(identity.CommonGitDirectory, enabled.BranchRef, default) == (firstPending, null)
+        && jobs.List().Single(j => j.Id == failedJob.Id).Status == "failed", "manual skip persists once and preserves failed job history");
 }
 _ = new ReportStore(databaseDirectory); // Repair this fixture's deliberately removed table.
+started.Clear();
+databaseRunner.Start(enabled, profile);
+using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+    while (await state.GetCursorAsync(identity.CommonGitDirectory, enabled.BranchRef, default) != await Git("rev-parse", "HEAD"))
+        await Task.Delay(20, timeout.Token);
+await databaseRunner.StopAsync();
+Check(started.SequenceEqual(new[] { await Git("rev-parse", "HEAD") }), "start after a skip reviews only the next commit");
+await state.SetStartCommitAsync(identity.CommonGitDirectory, enabled.BranchRef, firstPending, default);
 started.Clear();
 databaseRunner.Start(enabled, profile);
 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))

@@ -103,7 +103,8 @@ public sealed class StateStore
         string repositoryIdentity,
         string branch,
         string sha,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resetBudgetSkips = true)
     {
         repositoryIdentity = NormalizeRepositoryPath(repositoryIdentity);
         await _gate.WaitAsync(cancellationToken);
@@ -116,7 +117,7 @@ public sealed class StateStore
                 state.Repositories.Add(repositoryIdentity, repository);
             }
             repository.LastReviewedCommits.Remove(branch);
-            repository.ConsecutiveBudgetSkips.Remove(branch);
+            if (resetBudgetSkips) repository.ConsecutiveBudgetSkips.Remove(branch);
             repository.PendingStartCommits[branch] = sha;
             await SaveCoreAsync(state, cancellationToken);
         }

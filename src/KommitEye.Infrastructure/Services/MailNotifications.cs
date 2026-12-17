@@ -27,6 +27,7 @@ public sealed class MailSettings
     public string From { get; set; } = "";
     public string Recipients { get; set; } = "";
     public MailSettings Clone() => (MailSettings)MemberwiseClone();
+    public bool ShouldNotifyAuthor(int findingCount) => SendToAuthor && (findingCount > 0 || SendWithoutBugs);
     public void SetPassword(string password, ISecretProtector? protector = null)
     {
         if (password.Length == 0) { EncryptedPassword = ""; return; }
@@ -250,7 +251,7 @@ public sealed partial class MailNotifications : IAsyncDisposable
             {
                 _settings.Validate(_protector);
                 var recipients = _settings.Addresses();
-                if (!review.Failed && !AuthorPortalEnabled && _settings.SendToAuthor && !string.IsNullOrWhiteSpace(review.AuthorEmail))
+                if (!review.Failed && !AuthorPortalEnabled && _settings.ShouldNotifyAuthor(review.FindingCount) && !string.IsNullOrWhiteSpace(review.AuthorEmail))
                 {
                     // Commit metadata is untrusted: accept exactly one bare mailbox, never a header/list.
                     var email = review.AuthorEmail.Trim();

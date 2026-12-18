@@ -21,19 +21,22 @@ body {
   inset: 0;
   pointer-events: none;
   --space: max(var(--margin), calc((100% - 44rem) / 2));
-  --edge-x: clamp(4px, calc(var(--space) * .14), 4vw);
-  --edge-y: clamp(16px, 6vh, 64px);
+  --eye-width: min(154px, 23vh, calc(var(--space) * .72));
 }
 .margin-eyes .watcher {
   position: absolute;
-  width: min(154px, 23vh, calc(var(--space) * .72));
+  width: var(--eye-width);
+  --inset: calc(var(--space) - var(--eye-width) - min(var(--gap), var(--space) * .14));
+  transform: translateY(-50%);
   opacity: .76;
   filter: drop-shadow(0 0 12px color-mix(in srgb, var(--cyan) 20%, transparent));
 }
-.margin-eyes .top { top: var(--edge-y); }
-.margin-eyes .bottom { bottom: var(--edge-y); }
-.margin-eyes .left { left: var(--edge-x); }
-.margin-eyes .right { right: var(--edge-x); }
+.margin-eyes .left { left: var(--inset); }
+.margin-eyes .right { right: var(--inset); }
+.margin-eyes .top.left { top: 25%; --gap: 68px; }
+.margin-eyes .top.right { top: 22%; --gap: 52px; }
+.margin-eyes .bottom.left { top: 77%; --gap: 40px; }
+.margin-eyes .bottom.right { top: 71%; --gap: 76px; }
 .margin-eyes .iris circle {
   stroke: var(--ice);
   stroke-width: 3;

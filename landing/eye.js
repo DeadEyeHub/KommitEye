@@ -1,9 +1,8 @@
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const eye = document.querySelector('.eye');
-const lid = document.querySelector('#lid');
-const gaze = document.querySelector('#gaze');
 const canvas = document.querySelector('canvas');
 const watchers = document.querySelector('.watchers');
+const margins = document.querySelector('.margin-eyes');
 const palette = getComputedStyle(document.documentElement);
 const color = name => palette.getPropertyValue('--' + name).trim();
 
@@ -74,21 +73,38 @@ const positions = [
   [26, 76, 6, .18], [89, 36, 7, .23], [9, 60, 5, .16],
   [33, 20, 4, .18], [69, 81, 5, .19]
 ];
-const backgroundEyes = positions.map(([x, y, size, opacity], index) => {
-  const svg = document.createElementNS(eye.namespaceURI, 'svg');
+function createWatcher(container, index) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '-250 -160 500 320');
   svg.setAttribute('aria-hidden', 'true');
-  svg.style.cssText = `left:${x}%;top:${y}%;--size:${size}%;opacity:0`;
+  svg.classList.add('watcher');
   svg.innerHTML = `
-    <clipPath id="cut-${index}"><path/></clipPath>
+    <clipPath id="cut-${index}"><path d="${aperture(1)}"/></clipPath>
     <g clip-path="url(#cut-${index})">
       <rect x="-250" y="-160" width="500" height="320" fill="url(#aqua)"/>
-      <circle r="126" fill="var(--midnight)"/>
-      <use href="#branch"/>
+      <g class="iris">
+        <circle r="126" fill="var(--midnight)"/>
+        <use href="#branch"/>
+      </g>
     </g>`;
-  watchers.append(svg);
-  return { svg, lid: svg.querySelector('path'), opacity };
-});
+  container.append(svg);
+  return { svg, lid: svg.querySelector('path'), gaze: svg.querySelector('.iris') };
+}
+
+const backgroundEyes = watchers ? positions.map(([x, y, size, opacity], index) => {
+  const watcher = createWatcher(watchers, index);
+  watcher.svg.style.cssText = `left:${x}%;top:${y}%;--size:${size}%;opacity:0`;
+  watcher.opacity = opacity;
+  return watcher;
+}) : [];
+
+const trackedEyes = margins
+  ? ['top left', 'top right', 'bottom left', 'bottom right'].map((corner, index) => {
+      const watcher = createWatcher(margins, index);
+      watcher.svg.classList.add(...corner.split(' '));
+      return watcher;
+    })
+  : [{ svg: eye, lid: eye.querySelector('#lid'), gaze: eye.querySelector('#gaze') }];
 
 // Smoothstep ramps let the upper and lower lids meet without a hard cut.
 function ramp(time, start, duration) {
@@ -108,12 +124,11 @@ function animate(duration, draw, done) {
   frame(start);
 }
 
-let blinkTimer;
-function nextBlink() {
-  blinkTimer = setTimeout(() => {
+function nextBlink(watcher) {
+  watcher.timer = setTimeout(() => {
     animate(310, t => {
-      lid.setAttribute('d', aperture(1 - ramp(t, 0, 95) + ramp(t, 120, 190)));
-    }, nextBlink);
+      watcher.lid.setAttribute('d', aperture(1 - ramp(t, 0, 95) + ramp(t, 120, 190)));
+    }, () => nextBlink(watcher));
   }, 4200 + Math.random() * 4800);
 }
 
@@ -134,47 +149,61 @@ function peek(watcher) {
 }
 
 function start() {
-  clearTimeout(blinkTimer);
-  backgroundEyes.forEach(watcher => {
+  trackedEyes.forEach((watcher, index) => {
+    clearTimeout(watcher.timer);
+    watcher.x = watcher.y = watcher.targetX = watcher.targetY = 0;
+    watcher.gaze.removeAttribute('transform');
+    if (reduced.matches) {
+      watcher.lid.setAttribute('d', aperture(1));
+      return;
+    }
+    if (margins) {
+      const delay = index * 140;
+      animate(delay + 1600, t => {
+        watcher.lid.setAttribute('d', aperture(ramp(t, delay, 1600)));
+      }, () => nextBlink(watcher));
+    } else {
+      animate(1610, t => {
+        const open = .78 * (ramp(t, 200, 680) - ramp(t, 940, 145)) + ramp(t, 1140, 470);
+        watcher.lid.setAttribute('d', aperture(open));
+      }, () => nextBlink(watcher));
+    }
+  });
+  backgroundEyes.forEach((watcher, i) => {
     clearTimeout(watcher.timer);
     watcher.svg.style.opacity = 0;
-  });
-  if (reduced.matches) {
-    lid.setAttribute('d', aperture(1));
-    gaze.removeAttribute('transform');
-    return;
-  }
-  animate(1610, t => {
-    const open = .78 * (ramp(t, 200, 680) - ramp(t, 940, 145)) + ramp(t, 1140, 470);
-    lid.setAttribute('d', aperture(open));
-  }, nextBlink);
-  backgroundEyes.forEach((watcher, i) => {
-    watcher.timer = setTimeout(() => peek(watcher), 1600 + i * 1950);
+    if (!reduced.matches) watcher.timer = setTimeout(() => peek(watcher), 1600 + i * 1950);
   });
 }
 
-let x = 0, y = 0, targetX = 0, targetY = 0, moving = false;
+let moving = false;
 function follow() {
   moving = false;
   if (reduced.matches) return;
-  x += (targetX - x) * .17;
-  y += (targetY - y) * .17;
-  gaze.setAttribute('transform', `translate(${x} ${y})`);
-  if (Math.hypot(targetX - x, targetY - y) > .05) {
+  for (const watcher of trackedEyes) {
+    const dx = watcher.targetX - watcher.x;
+    const dy = watcher.targetY - watcher.y;
+    if (Math.hypot(dx, dy) <= .05) continue;
+    watcher.x += dx * .17;
+    watcher.y += dy * .17;
+    watcher.gaze.setAttribute('transform', `translate(${watcher.x} ${watcher.y})`);
     moving = true;
-    requestAnimationFrame(follow);
   }
+  if (moving) requestAnimationFrame(follow);
 }
 
 let returnTimer;
 function aim(event) {
   clearTimeout(returnTimer);
   if (reduced.matches) return;
-  const dx = event ? event.clientX - innerWidth / 2 : 0;
-  const dy = event ? event.clientY - innerHeight / 2 : 0;
-  const distance = Math.hypot(dx, dy, eye.clientWidth * .4);
-  targetX = 67 * dx / distance;
-  targetY = 35 * dy / distance;
+  for (const watcher of trackedEyes) {
+    const rect = watcher.svg.getBoundingClientRect();
+    const dx = event ? event.clientX - rect.left - rect.width / 2 : 0;
+    const dy = event ? event.clientY - rect.top - rect.height / 2 : 0;
+    const distance = Math.hypot(dx, dy, rect.width * .4) || 1;
+    watcher.targetX = 67 * dx / distance;
+    watcher.targetY = 35 * dy / distance;
+  }
   if (!moving) follow();
 }
 
@@ -185,5 +214,5 @@ document.documentElement.addEventListener('pointerleave', event => {
 });
 window.addEventListener('blur', () => aim());
 reduced.addEventListener('change', start);
-new ResizeObserver(paintSky).observe(canvas);
+if (canvas) new ResizeObserver(paintSky).observe(canvas);
 start();

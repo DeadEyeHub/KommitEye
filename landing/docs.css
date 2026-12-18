@@ -3,6 +3,7 @@
 :root {
   --text: color-mix(in srgb, var(--frost) 80%, var(--navy));
   --rule: color-mix(in srgb, var(--cyan) 20%, var(--midnight));
+  --margin: clamp(36px, 11vw, 160px);
 }
 html, body { overflow-x: clip; }
 html {
@@ -12,8 +13,30 @@ html {
 }
 body {
   margin: 0 auto;
-  padding: 0 max(20px, var(--gutter)) 48px;
+  padding: 0 var(--margin) 48px;
   max-width: 44rem;
+}
+.margin-eyes {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  --space: max(var(--margin), calc((100% - 44rem) / 2));
+  --edge-x: clamp(4px, calc(var(--space) * .14), 4vw);
+  --edge-y: clamp(16px, 6vh, 64px);
+}
+.margin-eyes .watcher {
+  position: absolute;
+  width: min(154px, 23vh, calc(var(--space) * .72));
+  opacity: .76;
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--cyan) 20%, transparent));
+}
+.margin-eyes .top { top: var(--edge-y); }
+.margin-eyes .bottom { bottom: var(--edge-y); }
+.margin-eyes .left { left: var(--edge-x); }
+.margin-eyes .right { right: var(--edge-x); }
+.margin-eyes .iris circle {
+  stroke: var(--ice);
+  stroke-width: 3;
 }
 ::selection { color: var(--midnight); background: var(--ice); }
 header, footer, .home {
@@ -70,7 +93,12 @@ ul { padding-left: 1.2rem; }
 li::marker { color: var(--orange); }
 li + li { margin-top: 6px; }
 @media (max-width: 36rem) {
+  .home img { display: none; }
   dl { display: block; }
   dt { margin: 16px 0 4px; }
   footer { align-items: start; flex-direction: column; }
+}
+@media (max-width: 24rem) {
+  h1 { font-size: 9vw; }
+  header, footer { font-size: .9rem; }
 }

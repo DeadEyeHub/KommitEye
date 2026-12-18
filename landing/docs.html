@@ -7,8 +7,32 @@
   <meta name="description" content="Choose KommitEye Desktop or Service, check the Windows requirements and start your first Git commit review.">
   <link rel="icon" href="app.ico">
   <link rel="stylesheet" href="docs.css">
+  <script src="eye.js" defer></script>
 </head>
 <body>
+  <div class="margin-eyes" aria-hidden="true">
+    <svg width="0" height="0">
+      <defs>
+        <linearGradient id="aqua" x2="0" y2="1">
+          <stop stop-color="var(--sea)"/>
+          <stop offset=".34" stop-color="var(--cyan)"/>
+          <stop offset=".65" stop-color="var(--ice)"/>
+          <stop offset="1" stop-color="var(--sea)"/>
+        </linearGradient>
+        <linearGradient id="fire" gradientUnits="userSpaceOnUse" x1="-24" y1="-93" x2="18" y2="93">
+          <stop stop-color="var(--gold)"/>
+          <stop offset=".55" stop-color="var(--orange)"/>
+          <stop offset="1" stop-color="var(--ember)"/>
+        </linearGradient>
+        <g id="branch" fill="url(#fire)">
+          <path d="M-72 -8H-4Q15 -8 19 -29L26 -64L42 -61L35 -25Q32 -9 19 0Q32 9 35 25L42 61L26 64L19 29Q15 8 -4 8H-72Z"/>
+          <circle cx="-72" r="29"/>
+          <circle cx="40" cy="-64" r="29"/>
+          <circle cx="40" cy="64" r="29"/>
+        </g>
+      </defs>
+    </svg>
+  </div>
   <header>
     <a class="home" href="index.html">
       <img src="app.ico" width="40" height="40" alt="">

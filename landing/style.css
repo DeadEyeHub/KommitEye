@@ -1,0 +1,136 @@
+/* Hallmark · shape: single screen · genre: atmospheric · theme: Darkroom (deal 2/3, seed kommiteye-02ff·d89c0fc7·2026-12-16·r0) · job: try · draw: cda9cd
+ * hero: KommitEye · nav: triangular · footer: none · imagery: product mark · signature: branching pupil tracks the pointer · darkroom: logo palette
+ * axes: dark/sans/chromatic-amber · surface: absolute · posture: restrained · copy: verbatim · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S5 R4 V4 · weakest: R, kept all secondary eyes dim and removed connecting lines */
+/* Hallmark · waive 7b · the first frame is fully black by request · KommitEye opens out of complete darkness */
+@import url("./tokens.css");
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  overflow-x: clip;
+  background: var(--black);
+  color: var(--frost);
+  font: 100%/1.25 var(--font-body);
+}
+::selection { color: var(--midnight); background: var(--ice); }
+main {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+}
+.scene, canvas, .watchers {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.scene {
+  display: grid;
+  place-items: center;
+  overflow: clip;
+  z-index: -1;
+}
+.eye {
+  position: relative;
+  width: min(48%, 62vh, 620px);
+  overflow: visible;
+}
+.halo {
+  fill: var(--cyan);
+  filter: blur(26px);
+  opacity: .36;
+}
+.reflection {
+  opacity: .48;
+  filter: blur(12px);
+}
+.watchers svg {
+  position: absolute;
+  width: min(var(--size), 15vh);
+  transform: translate(-50%, -50%);
+  overflow: visible;
+}
+nav {
+  width: min(100%, var(--container));
+  margin: auto;
+  height: 100%;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  align-content: space-between;
+  gap: 12px;
+  padding: max(env(safe-area-inset-top), var(--edge)) max(env(safe-area-inset-right), var(--gutter))
+           max(env(safe-area-inset-bottom), var(--edge)) max(env(safe-area-inset-left), var(--gutter));
+}
+a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 24px;
+  min-height: 52px;
+  color: var(--frost);
+  background: color-mix(in srgb, var(--midnight) 80%, var(--black));
+  border: 1px solid color-mix(in srgb, var(--cyan) 56%, var(--navy));
+  border-radius: 12px;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 180ms, border-color 180ms, transform 140ms;
+}
+a svg {
+  width: 1.35em;
+  height: 1.35em;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  color: var(--cyan);
+}
+.download {
+  grid-column: 1 / -1;
+  justify-self: center;
+  padding-inline: 40px;
+  min-height: 52px;
+  color: var(--color-accent-ink);
+  background: var(--orange);
+  border-color: var(--gold);
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+.download svg { color: inherit; stroke-width: 2; }
+@media (hover: hover) {
+  a:hover { background: var(--navy); border-color: var(--cyan); transform: translateY(-2px); }
+  .download:hover { background: var(--gold); border-color: var(--gold); }
+}
+a:focus-visible { outline: 3px solid var(--ice); outline-offset: 5px; }
+a:active { transform: scale(.97); }
+
+@media (max-aspect-ratio: 1/1) {
+  .eye { width: min(76%, 52vh, 560px); }
+}
+@media (max-width: 40rem) {
+  :root { --gutter: clamp(12px, 4vw, 24px); --edge: 5vh; }
+  a { padding-inline: clamp(8px, 3.5vw, 20px); font-size: 1rem; gap: 8px; min-height: 48px; }
+  a svg { width: 1.2em; height: 1.2em; }
+  .download { padding-inline: 32px; font-size: 1.125rem; }
+}
+@media (max-height: 30rem) {
+  :root { --edge: 4vh; }
+  a, .download { min-height: 44px; }
+  .eye { width: min(46%, 56vh); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scene { animation: emerge 1.15s .15s backwards; }
+  nav { animation: emerge .6s 1.12s backwards; }
+  nav:focus-within { opacity: 1 !important; }
+  @keyframes emerge { from { opacity: 0; } to { opacity: 1; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  a { transition: none; }
+  a:hover, a:active { transform: none; }
+}

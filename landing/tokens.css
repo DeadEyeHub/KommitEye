@@ -1,0 +1,19 @@
+:root {
+  color-scheme: dark;
+  --black: #000;
+  --midnight: #010a1c;
+  --navy: #03183d;
+  --rim: #004969;
+  --sea: #009ece;
+  --cyan: #00e9fa;
+  --ice: #65fbff;
+  --frost: #e3feff;
+  --gold: #ffb02b;
+  --orange: #ff8a17;
+  --ember: #ff6010;
+  --color-accent-ink: var(--midnight);
+  --font-body: "Segoe UI", system-ui, sans-serif;
+  --container: 1600px;
+  --gutter: clamp(24px, 5vw, 88px);
+  --edge: clamp(32px, 7vh, 84px);
+}

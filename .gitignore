@@ -27,6 +27,7 @@ authMail/
 **/oauth/
 client_secret_*.json
 node_modules/
+.wrangler/
 src/KommitEye.Server/wwwroot/
 artifacts/
 /output/

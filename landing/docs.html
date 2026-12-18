@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Documentation | KommitEye</title>
+  <meta name="description" content="Choose KommitEye Desktop or Service, check the Windows requirements and start your first Git commit review.">
+  <link rel="icon" href="app.ico">
+  <link rel="stylesheet" href="docs.css">
+</head>
+<body>
+  <header>
+    <a class="home" href="index.html">
+      <img src="app.ico" width="40" height="40" alt="">
+      KommitEye
+    </a>
+    <a href="https://github.com/DeadEyeHub/KommitEye/releases/latest">Download</a>
+  </header>
+  <main>
+    <h1>Documentation</h1>
+    <p>Review Git commits with a local or cloud OpenAI-compatible model.</p>
+
+    <h2>Choose an application</h2>
+    <p>Desktop and Service share the same review engine. Both support multiple repositories, review reports and mail notifications.</p>
+    <dl>
+      <dt>Desktop</dt>
+      <dd>WPF desktop app with a system tray icon. Run the self-contained EXE, select a repository and branch, configure and test a model profile, then click <strong>Start</strong>.</dd>
+      <dt>Service</dt>
+      <dd>ASP.NET Core server with a bundled React browser UI. Install the Windows service with the MSI or extract the portable ZIP and run <code>KommitEye.Server.exe</code>. Open <code>http://localhost:5080</code> (or your selected port) and create the web administrator password.</dd>
+    </dl>
+
+    <h2>Windows requirements</h2>
+    <ul>
+      <li>Windows 10/11 and Git in <code>PATH</code>.</li>
+      <li>A model endpoint supporting tool calls (for example vLLM, Ollama, LM Studio, or a compatible cloud API).</li>
+      <li>Published packages include the .NET 10 runtime.</li>
+    </ul>
+    <footer>
+      <a href="https://github.com/DeadEyeHub/KommitEye#readme">Project README</a>
+      <a href="https://github.com/DeadEyeHub/KommitEye/tree/master/docs">More guides on GitHub</a>
+    </footer>
+  </main>
+</body>
+</html>

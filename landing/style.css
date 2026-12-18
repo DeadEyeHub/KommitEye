@@ -51,7 +51,7 @@ main {
 .watchers svg {
   position: absolute;
   width: min(var(--size), 15vh);
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) rotate(var(--angle, 0deg));
   overflow: visible;
 }
 .intro {
@@ -140,7 +140,6 @@ a:active { transform: scale(.97); }
     width: min(90%, 25rem);
     transform: translateY(-50%);
   }
-  .watchers svg:first-child { translate: 0 7vh; }
 }
 @media (max-aspect-ratio: 1/1) {
   .eye { width: min(76%, 52vh, 560px); }
@@ -163,7 +162,6 @@ a:active { transform: scale(.97); }
   :root { --edge: 3vh; }
   .intro { top: calc(var(--edge) + 56px); width: 94%; transform: none; }
   .eye { width: min(70%, 48vh); translate: 0 5vh; }
-  .watchers svg:first-child, .watchers svg:nth-child(5) { translate: 0 14vh; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .scene { animation: emerge 1.15s .15s backwards; }

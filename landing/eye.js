@@ -67,12 +67,6 @@ function aperture(open) {
   return `M-250 0 Q0 ${top} 250 0 Q0 ${bottom} -250 0Z`;
 }
 
-const positions = [
-  // left %, top %, width %, peak opacity
-  [15, 30, 8, .28], [84, 66, 10, .24], [71, 22, 5, .2],
-  [26, 76, 6, .18], [89, 36, 7, .23], [9, 60, 5, .16],
-  [33, 20, 4, .18], [69, 81, 5, .19]
-];
 function createWatcher(container, index) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '-250 -160 500 320');
@@ -91,9 +85,14 @@ function createWatcher(container, index) {
   return { svg, lid: svg.querySelector('path'), gaze: svg.querySelector('.iris') };
 }
 
-const backgroundEyes = watchers ? positions.map(([x, y, size, opacity], index) => {
+const backgroundStyles = [
+  // Width in percent and peak opacity.
+  [8, .28], [10, .24], [5, .2], [6, .18],
+  [7, .23], [5, .16], [4, .18], [5, .19]
+];
+const backgroundEyes = watchers ? backgroundStyles.map(([size, opacity], index) => {
   const watcher = createWatcher(watchers, index);
-  watcher.svg.style.cssText = `left:${x}%;top:${y}%;--size:${size}%;opacity:0`;
+  watcher.svg.style.setProperty('--size', size + '%');
   watcher.opacity = opacity;
   return watcher;
 }) : [];
@@ -108,6 +107,7 @@ const trackedEyes = margins
 
 const searchEye = document.querySelector('.search-eye');
 if (searchEye) trackedEyes.push(createWatcher(searchEye, trackedEyes.length));
+const following = new Set(trackedEyes);
 
 // Smoothstep ramps let the upper and lower lids meet without a hard cut.
 function ramp(time, start, duration) {
@@ -135,7 +135,46 @@ function nextBlink(watcher) {
   }, 4200 + Math.random() * 4800);
 }
 
+function placeEye({ svg }, resizing = false) {
+  if (!resizing) svg.style.setProperty('--angle', (Math.random() * 130 - 65) + 'deg');
+  const box = svg.getBoundingClientRect();
+  const scene = watchers.getBoundingClientRect();
+  const gap = 10;
+  const minX = scene.left + gap;
+  const minY = scene.top + gap;
+  const maxX = scene.right - box.width - gap;
+  const maxY = scene.bottom - box.height - gap;
+  if (!box.width || maxX < minX || maxY < minY) return false;
+  const blocked = [...document.querySelectorAll('.intro, nav a'), ...Array.from(following, item => item.svg)]
+    .filter(element => element !== svg)
+    .map(element => element.getBoundingClientRect());
+  // Test the rotated bounds in screen coordinates, keeping valid positions on resize.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const keep = resizing && attempt === 0;
+    const x = keep ? box.left : minX + Math.random() * (maxX - minX);
+    const y = keep ? box.top : minY + Math.random() * (maxY - minY);
+    if (x < minX || x > maxX || y < minY || y > maxY) continue;
+    if (blocked.some(rect => x < rect.right + gap && x + box.width > rect.left - gap &&
+        y < rect.bottom + gap && y + box.height > rect.top - gap)) continue;
+    svg.style.visibility = '';
+    if (keep) return true;
+    svg.style.left = (x - scene.left + box.width / 2) / scene.width * 100 + '%';
+    svg.style.top = (y - scene.top + box.height / 2) / scene.height * 100 + '%';
+    return true;
+  }
+  return false;
+}
+
 function peek(watcher) {
+  if (!placeEye(watcher)) {
+    watcher.timer = setTimeout(() => peek(watcher), 3000);
+    return;
+  }
+  following.add(watcher);
+  watcher.x = watcher.y = 0;
+  watcher.gaze.removeAttribute('transform');
+  aimAtPointer(watcher);
+  if (!moving) follow();
   const opening = 2400 + Math.random() * 900;
   const hold = 1200 + Math.random() * 1600;
   const closing = 1700 + Math.random() * 600;
@@ -147,6 +186,7 @@ function peek(watcher) {
     const light = ramp(t, 0, opening * .55) * ramp(duration - t, 0, closing * .55);
     watcher.svg.style.opacity = light * watcher.opacity;
   }, () => {
+    following.delete(watcher);
     watcher.timer = setTimeout(() => peek(watcher), 8400 + Math.random() * 12000);
   });
 }
@@ -174,6 +214,7 @@ function start() {
   });
   backgroundEyes.forEach((watcher, i) => {
     clearTimeout(watcher.timer);
+    following.delete(watcher);
     watcher.svg.style.opacity = 0;
     if (!reduced.matches) watcher.timer = setTimeout(() => peek(watcher), 1600 + i * 1950);
   });
@@ -183,7 +224,7 @@ let moving = false;
 function follow() {
   moving = false;
   if (reduced.matches) return;
-  for (const watcher of trackedEyes) {
+  for (const watcher of following) {
     const dx = watcher.targetX - watcher.x;
     const dy = watcher.targetY - watcher.y;
     if (Math.hypot(dx, dy) <= .05) continue;
@@ -195,18 +236,33 @@ function follow() {
   if (moving) requestAnimationFrame(follow);
 }
 
+let pointer;
+function aimAtPointer(watcher) {
+  // Both the viewBox and the iris are centered at (0, 0). Undo the eye's
+  // rotation before choosing the direction of travel inside its lids.
+  const matrix = watcher.svg.getScreenCTM();
+  if (!pointer || !matrix || (!matrix.a && !matrix.b)) {
+    watcher.targetX = watcher.targetY = 0;
+    return;
+  }
+  const { x, y } = pointer.matrixTransform(matrix.inverse());
+  if (trackedEyes.includes(watcher)) {
+    const distance = Math.hypot(x, y, 200);
+    watcher.targetX = 67 * x / distance;
+    watcher.targetY = 35 * y / distance;
+    return;
+  }
+  const distance = Math.hypot(x / 67, y / 35, 3);
+  watcher.targetX = x / distance;
+  watcher.targetY = y / distance;
+}
+
 let returnTimer;
 function aim(event) {
   clearTimeout(returnTimer);
+  pointer = event && new DOMPoint(event.clientX, event.clientY);
   if (reduced.matches) return;
-  for (const watcher of trackedEyes) {
-    const rect = watcher.svg.getBoundingClientRect();
-    const dx = event ? event.clientX - rect.left - rect.width / 2 : 0;
-    const dy = event ? event.clientY - rect.top - rect.height / 2 : 0;
-    const distance = Math.hypot(dx, dy, rect.width * .4) || 1;
-    watcher.targetX = 67 * dx / distance;
-    watcher.targetY = 35 * dy / distance;
-  }
+  for (const watcher of following) aimAtPointer(watcher);
   if (!moving) follow();
 }
 
@@ -217,5 +273,12 @@ document.documentElement.addEventListener('pointerleave', event => {
 });
 window.addEventListener('blur', () => aim());
 reduced.addEventListener('change', start);
-if (canvas) new ResizeObserver(paintSky).observe(canvas);
+if (canvas) new ResizeObserver(() => {
+  paintSky();
+  for (const watcher of backgroundEyes) {
+    if (following.has(watcher) && !placeEye(watcher, true)) watcher.svg.style.visibility = 'hidden';
+  }
+  for (const watcher of following) aimAtPointer(watcher);
+  if (!moving) follow();
+}).observe(canvas);
 start();

@@ -27,10 +27,11 @@ jobs:
           node-version: 24
       - name: Check static site
         run: |
-          for file in index.html docs.html style.css docs.css tokens.css eye.js app.ico; do
+          for file in index.html docs.html style.css docs.css tokens.css eye.js docs.js app.ico; do
             test -s "landing/$file" || { echo "::error::Missing landing/$file"; exit 1; }
           done
           node --check landing/eye.js
+          node --check landing/docs.js
       - name: Check deployment configuration
         id: config
         if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'

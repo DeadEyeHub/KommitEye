@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Documentation | KommitEye</title>
-  <meta name="description" content="Choose KommitEye Desktop or Service, check the Windows requirements and start your first Git commit review.">
+  <meta name="description" content="Install KommitEye, connect Git and a model, and review your first commit. Explore the .NET engine, web API, storage, tests and release process.">
   <link rel="icon" href="app.ico">
   <link rel="stylesheet" href="docs.css">
   <script src="eye.js" defer></script>
+  <script src="docs.js" defer></script>
 </head>
 <body>
   <div class="margin-eyes" aria-hidden="true">
@@ -38,28 +39,502 @@
       <img src="app.ico" width="40" height="40" alt="">
       KommitEye
     </a>
-    <a href="https://github.com/DeadEyeHub/KommitEye/releases/latest">Download</a>
+    <nav aria-label="Documentation">
+      <a href="#contents">Contents</a>
+      <a href="#setup">Setup</a>
+      <a href="#code">Code</a>
+    </nav>
+    <a class="download" href="https://github.com/DeadEyeHub/KommitEye/releases/latest">Download</a>
   </header>
-  <main>
+  <main id="contents">
     <h1>Documentation</h1>
-    <p>Review Git commits with a local or cloud OpenAI-compatible model.</p>
+    <p>KommitEye reviews Git commits with a local or cloud model. Start with one commit, then monitor a branch or explore how the engine builds a report.</p>
+    <nav class="contents" aria-label="Chapters">
+      <div>
+        <a href="#setup">Setup</a>
+        <ol>
+          <li><a href="#install">Desktop and Service</a></li>
+          <li><a href="#docker">Docker on Linux</a></li>
+          <li><a href="#server">Server configuration</a></li>
+          <li><a href="#models">Model profiles and limits</a></li>
+          <li><a href="#first-review">Your first review</a></li>
+          <li><a href="#monitoring">Branch monitoring</a></li>
+          <li><a href="#scope">Exclusions and submodules</a></li>
+          <li><a href="#reports">Reports and diagnostics</a></li>
+          <li><a href="#mail">Mail and the author portal</a></li>
+          <li><a href="#recovery">Backups and troubleshooting</a></li>
+        </ol>
+      </div>
+      <div>
+        <a href="#code">Code</a>
+        <ol>
+          <li><a href="#development">Run from source</a></li>
+          <li><a href="#architecture">Repository map</a></li>
+          <li><a href="#pipeline">Trace a review</a></li>
+          <li><a href="#git-tools">Git tools and patch planning</a></li>
+          <li><a href="#protocol">Model responses and findings</a></li>
+          <li><a href="#api">HTTP API and events</a></li>
+          <li><a href="#storage">Storage and recovery</a></li>
+          <li><a href="#changes">Extend a feature</a></li>
+          <li><a href="#checks">Run the checks</a></li>
+          <li><a href="#release">Packages and deployment</a></li>
+        </ol>
+      </div>
+    </nav>
 
-    <h2>Choose an application</h2>
-    <p>Desktop and Service share the same review engine. Both support multiple repositories, review reports and mail notifications.</p>
-    <dl>
-      <dt>Desktop</dt>
-      <dd>WPF desktop app with a system tray icon. Run the self-contained EXE, select a repository and branch, configure and test a model profile, then click <strong>Start</strong>.</dd>
-      <dt>Service</dt>
-      <dd>ASP.NET Core server with a bundled React browser UI. Install the Windows service with the MSI or extract the portable ZIP and run <code>KommitEye.Server.exe</code>. Open <code>http://localhost:5080</code> (or your selected port) and create the web administrator password.</dd>
-    </dl>
+    <article id="setup" aria-labelledby="setup-title">
+      <h2 id="setup-title">Setup</h2>
+      <p>For a first review on Windows, run Desktop, <a href="#models">connect a model</a> and <a href="#first-review">pick a commit</a>. Choose Service if you want reviews to continue after you close your browser or want authors to respond to findings.</p>
 
-    <h2>Windows requirements</h2>
-    <ul>
-      <li>Windows 10/11 and Git in <code>PATH</code>.</li>
-      <li>A model endpoint supporting tool calls (for example vLLM, Ollama, LM Studio, or a compatible cloud API).</li>
-      <li>Published packages include the .NET 10 runtime.</li>
-    </ul>
+      <section id="install">
+        <h3>Desktop and Service</h3>
+        <p>Both editions use the same review engine. Each supports multiple repositories, reports and email notifications. The <a href="https://github.com/DeadEyeHub/KommitEye/releases/latest">latest release</a> includes three Windows x64 downloads. Choose one.</p>
+        <dl>
+          <dt>Desktop EXE</dt>
+          <dd>Run the self-contained Windows application under your own account. Closing its window leaves it in the system tray. Choose <strong>Exit</strong> to stop it.</dd>
+          <dt>Service MSI</dt>
+          <dd>Run the installer as an administrator. Choose program and data folders, Git executable, port, network access and startup options. Keep local access for the first setup.</dd>
+          <dt>Service ZIP</dt>
+          <dd>Extract the archive into a permanent folder. Run the server interactively from PowerShell in that folder. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.</dd>
+        </dl>
+        <p>Use Windows 10 or 11 with Git available to the account that runs KommitEye. Published packages include the .NET 10 runtime. The MSI also needs .NET Framework 4.7.2 or newer for its installer actions.</p>
+        <h4>Start the ZIP under a regular account</h4>
+        <p>This example keeps the configuration and data under the current user’s profile. Run it from the extracted directory and use the same paths on subsequent launches.</p>
+        <pre><code>$root = Join-Path $env:LOCALAPPDATA 'KommitEyeServer'
+.\KommitEye.Server.exe --config "$root\server.json" --data-dir "$root\data"</code></pre>
+        <p>For either Service package, open <code>http://localhost:5080</code> on the server computer, substituting your chosen port. Create the first administrator password there. The setup endpoint accepts loopback connections only. If a password already exists, sign in.</p>
+        <h4>Check the service identity</h4>
+        <p>New MSI installations use <code>NT SERVICE\KommitEye</code>. This account needs to read the program and configuration, modify the data directory and access each repository. Fetch and checkout operations need write access. The installer preserves existing file permissions.</p>
+        <pre><code>Get-Service KommitEye
+Get-CimInstance Win32_Service -Filter "Name='KommitEye'" |
+  Select-Object Name, StartName, State, StartMode</code></pre>
+        <p>If the service cannot open existing data, check access to the files inside the folder as well as the folder itself. See the <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/docs/windows-installer.md">installer guide</a> for repair, upgrade and removal.</p>
+      </section>
+
+      <section id="docker">
+        <h3>Docker on Linux</h3>
+        <p>The Compose project builds the server and React interface from source. It includes Git and OpenSSH. Use Linux containers and Docker Compose v2. From the repository root, run these commands in order.</p>
+        <pre><code>docker compose -f deploy/docker/compose.yaml build server
+docker compose -f deploy/docker/compose.yaml run --rm init
+docker compose -f deploy/docker/compose.yaml up -d --wait server</code></pre>
+        <p>The initializer prepares the mounted folders, generates a protection certificate and creates an initial password. Read that password in a private terminal. This command prints it in plain text.</p>
+        <pre><code>docker compose -f deploy/docker/compose.yaml exec -T server cat /run/secrets/admin_password</code></pre>
+        <p>Sign in at <code>http://localhost:5080</code>. Once <code>admin.json</code> exists, editing the bootstrap password file will not reset the administrator account.</p>
+        <h4>Use paths the container can see</h4>
+        <ul>
+          <li>Place a dedicated checkout under <code>deploy/docker/local/repos</code>. For a folder named <code>sample</code>, enter <code>/repos/sample</code> in Projects. The server runs as UID and GID <code>10001</code>.</li>
+          <li>Inside the container, <code>localhost</code> points to the container. For a model running on the Docker Desktop host, use <code>host.docker.internal</code>. The <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/deploy/docker/README.md">Compose guide</a> covers the Linux host gateway and SSH mounts.</li>
+          <li>Compose binds the host port to <code>127.0.0.1</code>. Set <code>KOMMITEYE_PORT</code> before starting Compose to change the host port. Keep the internal port and health check aligned.</li>
+        </ul>
+        <p>Check startup with the first command below. Use the second to stop the server before a backup. A healthy container confirms HTTP availability. Test Git, mail and the model separately.</p>
+        <pre><code>docker compose -f deploy/docker/compose.yaml logs --tail 100 server</code></pre>
+        <pre><code>docker compose -f deploy/docker/compose.yaml stop server</code></pre>
+      </section>
+
+      <section id="server">
+        <h3>Server configuration</h3>
+        <p>Console and Windows service startup share a configuration file. The default is <code>%ProgramData%\KommitEye\Server\server.json</code> on Windows and <code>/etc/kommiteye/server.json</code> on Linux and macOS. Compose mounts its own file at <code>/config/server.json</code>.</p>
+        <p>Pass <code>--config</code> with an absolute path to select another file. Startup creates a missing configuration and logs the path. Invalid JSON, unknown fields or inaccessible paths stop startup. The existing file stays intact.</p>
+        <h4>Example for an interactive Windows server</h4>
+        <pre><code>{
+  "DataDirectory": "D:\\KommitEye\\data",
+  "Urls": "http://127.0.0.1:5080",
+  "GitExecutable": "git.exe",
+  "CredentialProtection": "CurrentUser"
+}</code></pre>
+        <dl>
+          <dt>DataDirectory</dt>
+          <dd>Absolute path for application state. Defaults to <code>%ProgramData%\KommitEye\Server\data</code> on Windows or <code>/var/lib/kommiteye/server</code> on POSIX. Changing this value leaves existing files in place.</dd>
+          <dt>Urls</dt>
+          <dd>One or more HTTP or HTTPS listening addresses separated by semicolons. Use loopback for local access. Configure a TLS certificate or an HTTPS reverse proxy before exposing the interface to other computers.</dd>
+          <dt>GitExecutable</dt>
+          <dd>Use <code>git.exe</code> on Windows or <code>git</code> on POSIX for PATH discovery. Supply the absolute executable path when the service has a different PATH.</dd>
+          <dt>CredentialProtection</dt>
+          <dd>Interactive Windows sessions default to <code>CurrentUser</code>. New Windows service installations use <code>LocalMachine</code>. Keep the existing mode when upgrading. Switching modes does not migrate stored credentials.</dd>
+        </dl>
+        <h4>Which value wins?</h4>
+        <p>Command-line values take priority over non-null JSON fields, then environment fallbacks and built-in defaults. Set <code>DataDirectory</code> or <code>Urls</code> to <code>null</code> to use <code>KOMMITEYE_DATA_DIR</code> or <code>ASPNETCORE_URLS</code>. A newly generated file writes explicit defaults, so check the file if an environment change appears ineffective.</p>
+        <p>With an existing file, <code>--port 5081</code> overrides all listening ports for this process. Use either <code>--port</code> or <code>--urls</code> in a command. Edit <code>Urls</code> and restart for a permanent change. Use <code>--initialize-config</code> to create or validate configuration without starting HTTP.</p>
+        <p>Outside Windows, supply a persistent PFX with a private key through <code>KOMMITEYE_KEY_CERTIFICATE</code>. Set <code>KOMMITEYE_KEY_CERTIFICATE_PASSWORD_FILE</code> when it needs a password. Compose sets both. The certificate protects stored data and is separate from HTTPS configuration.</p>
+      </section>
+
+      <section id="models">
+        <h3>Model profiles and limits</h3>
+        <p>Choose an OpenAI-compatible chat endpoint that supports tool calls. The model receives commit data and can request committed source files. Choose a provider approved for the repository you plan to review.</p>
+        <ol>
+          <li>Open <strong>Models</strong> and name a profile. Enter an endpoint reachable from the process running KommitEye. For example, a local server listening on port 8000 might use <code>http://127.0.0.1:8000/v1</code>.</li>
+          <li>Enter the API key if required, or specify an environment variable available to the running account. A nonblank value in that variable takes priority over the saved key.</li>
+          <li>Choose <strong>Discover models</strong> and select the served model ID. If discovery is unavailable, enter the ID manually. A profile name is a local label and can differ from the model ID.</li>
+          <li>Use <strong>Test connection</strong>. Select <strong>Active profile</strong> and save. In Desktop, use <strong>Apply changes</strong> to keep the settings window open.</li>
+        </ol>
+        <p>Discovery recognizes endpoints ending in <code>/v1</code>, <code>/v1/models</code> or <code>/chat/completions</code>. KommitEye sends chat requests to a custom full endpoint as entered. A successful connection test is a first check. Run a small commit to verify tool calls and response formatting.</p>
+        <h4>Start with the default limits</h4>
+        <table>
+          <caption>Defaults for a new model profile</caption>
+          <thead><tr><th scope="col">Setting</th><th scope="col">Default</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Time per review phase</th><td>15 minutes</td></tr>
+            <tr><th scope="row">Response inactivity threshold</th><td>5 minutes</td></tr>
+            <tr><th scope="row">Availability check interval</th><td>5 minutes</td></tr>
+            <tr><th scope="row">Retries after failure</th><td>3</td></tr>
+            <tr><th scope="row">Model requests per commit or packet</th><td>60</td></tr>
+            <tr><th scope="row">Extra requests for the cross-file review</th><td>6</td></tr>
+            <tr><th scope="row">Git calls per commit or phase</th><td>64</td></tr>
+            <tr><th scope="row">Tool output per phase</th><td>512,000 characters</td></tr>
+            <tr><th scope="row">Max output tokens</th><td>0 uses the server default</td></tr>
+          </tbody>
+        </table>
+        <p>If a run times out, inspect the last model response and Git call before raising limits. A server that rejects the model ID or runs out of context needs a configuration change. More retries will repeat the same error.</p>
+        <h4>Reasoning by stage</h4>
+        <p>Under <strong>Response generation</strong>, Auto leaves reasoning effort to the serving model. Explicit levels are <code>off</code>, <code>low</code>, <code>high</code> and <code>xhigh</code>. Check that the endpoint accepts the selected level. The legacy thinking switch and an explicit profile effort cannot be enabled together.</p>
+        <p><strong>Use recommended levels</strong> assigns high to the main and cross-file reviews, low to packet review, finding audit and skip decisions, and off to format repair and connection tests. <strong>Use profile for all</strong> clears stage overrides.</p>
+        <p>The optional thinking timer starts at the first reasoning fragment. The timer and character counter stop at the first nonblank answer or tool call. Zero disables each optional limit. A lower-effort retry still consumes the review budget.</p>
+      </section>
+
+      <section id="first-review">
+        <h3>Your first review</h3>
+        <p>Start with a small commit you know well. A manual review lets you compare the report with the actual change before turning on monitoring.</p>
+        <ol>
+          <li>Open <strong>Projects</strong>, choose <strong>Add project</strong> and give the project a name. Select an existing checkout on the computer running KommitEye.</li>
+          <li>Choose Git authentication. Automatic detection, HTTPS, SSH agent and SSH key files are available. Windows also supports PuTTY. A key, agent or credential helper must work under the account that runs Git.</li>
+          <li>Test the connection, load branches and explicitly select one. For a local-only repository, turn off <strong>Fetch before each check</strong>. Save the project.</li>
+          <li>With the project stopped, open <strong>Find commit</strong>. Enter a SHA or part of the subject or message. The web picker searches the latest 500 commits. Select the intended revision and use <strong>Download diff</strong> to inspect it.</li>
+          <li>Click <strong>Review commit</strong>. Follow progress in the journal. Under <strong>Reports</strong>, find the same SHA, check the repository and branch, then compare any findings with their file and line.</li>
+        </ol>
+        <p>If Git reports dubious ownership, verify the checkout and its owner before choosing <strong>Load branches → Trust this repository</strong>. KommitEye records that root in <code>trusted-git.config</code>. Trust does not grant filesystem access.</p>
+        <p>To sample all known branches, choose <strong>Review all branches</strong>. KommitEye captures the local and remote-tracking tips, skips symbolic aliases and reviews identical SHAs once. The batch runs sequentially without fetching, switching branches or moving monitoring positions. A failure stops the batch.</p>
+      </section>
+
+      <section id="monitoring">
+        <h3>Branch monitoring</h3>
+        <p>Use <strong>Start</strong> to poll the selected branch. The default interval is 60 seconds. Each repository and branch has a saved position, called its cursor. A manual review leaves that cursor alone.</p>
+        <dl>
+          <dt>Remote branch</dt>
+          <dd>Choose a remote-tracking reference such as <code>origin/main</code> and enable fetch to follow the remote while leaving working files alone. On first connection without a saved position or selected start, monitoring reviews the current tip.</dd>
+          <dt>Local branch</dt>
+          <dd>When fetch returns an upstream target, KommitEye uses the local tip as its baseline. It reviews incoming commits and can fast-forward the checked-out branch. Use a clean, dedicated checkout for this mode.</dd>
+          <dt>Earlier history</dt>
+          <dd>Select a commit and choose <strong>Set monitoring start SHA</strong>, then <strong>Start</strong>. The selected commit is included. It must belong to the relevant branch history.</dd>
+        </dl>
+        <p>For example, if the saved cursor is A and the next commits are B and C, monitoring processes B first. If B fails, C waits. Fix the problem and press <strong>Start</strong> to retry B. In the web UI, <strong>Skip commit</strong> lets an administrator confirm the failed SHA and move past it. Read the working-copy warning. The project remains stopped until you press Start.</p>
+        <h4>Schedules and restarts</h4>
+        <p>Quiet hours use the host’s local clock in <code>HH:mm</code> format. A window from <code>22:00</code> to <code>06:00</code> spans midnight. A scheduled pause keeps the pending commit. Waiting for the next repository check is the normal delay between polls.</p>
+        <p>Enable <strong>Start this project when the application/server starts</strong> for each project that should resume automatically. This setting is independent of the Windows service startup type. Closing a browser leaves server work running. Use <strong>Stop</strong> to cancel it before editing the project.</p>
+      </section>
+
+      <section id="scope">
+        <h3>Exclusions and submodules</h3>
+        <p>Enter one rule per line in <strong>Project → Review exclusions</strong>. Paths start at the repository root and are case-sensitive on every platform. The last matching rule wins.</p>
+        <pre><code>generated/
+assets/*.png
+*.html
+!web/index.html</code></pre>
+        <p>This example skips the generated directory, PNGs beneath assets and HTML files anywhere, then includes <code>web/index.html</code> again. A trailing slash selects a folder. A bare filename matches anywhere. Use <code>?</code> for one character, <code>*</code> within a filename and <code>**</code> across folders. Blank lines and lines beginning with <code>#</code> are ignored.</p>
+        <p>The rules filter diffs, file reads and searches, including the parent revision. Reports list excluded files. If every change is excluded, the result is <strong>All files excluded</strong>, no model call is made and monitoring advances. Changed rules apply to future runs and invalidate saved packet progress for the previous scope.</p>
+        <p>With fetch enabled, turn on <strong>Fetch submodules</strong> for on-demand fetching. Select <strong>Always fetch changes</strong> to fetch initialized submodules on every check. Fetching alone neither initializes a missing module nor checks out a different revision. The separate update option applies after the local branch advances.</p>
+      </section>
+
+      <section id="reports">
+        <h3>Reports and diagnostics</h3>
+        <p>Search <strong>Reports</strong> by SHA, author, subject, repository, branch or report text. Filters apply before pagination. Use the result filter to distinguish completed reviews with findings from clean reviews, failed attempts, skipped commits and empty changes.</p>
+        <ul>
+          <li><strong>Findings</strong> include a path, line, side of the change and an explanation. Check the cited revision before making a change.</li>
+          <li><strong>Needs verification</strong> lists claims the audit could not confirm. These do not count as confirmed findings.</li>
+          <li><strong>Re-review</strong> creates a new version for the same repository, branch and SHA. Use the archive toggle to inspect earlier versions. A saved failure can also become the current version.</li>
+        </ul>
+        <p>The browser opens formatted HTML and offers Markdown and HTML downloads. Desktop can save Markdown. Editing an export leaves the stored report unchanged. Branch exports use current versions.</p>
+        <h4>Investigate a slow run</h4>
+        <ol>
+          <li>Open project logs and select <strong>Review history</strong>. Match the project, SHA and attempt time. Repeated reviews have distinct run IDs.</li>
+          <li>Inspect the last stage, response and tool call. Use its call ID to locate the arguments, duration and error. <strong>Download full log</strong> retrieves the retained run beyond the visible journal tail.</li>
+          <li>Use <strong>Model performance</strong> to compare duration, tokens, errors and calls. In same-commit mode, select two configurations. Only matching revisions in the chosen period contribute. Missing provider usage can lower token averages.</li>
+        </ol>
+        <p>Detailed logs and tool payloads cover active runs and the latest 100 finished attempts per project. Failed, canceled, paused and skipped attempts count. Reports, run metadata and compact counters outlive those details. Inspect logs for repository content before sharing them.</p>
+      </section>
+
+      <section id="mail">
+        <h3>Mail and the author portal</h3>
+        <p>Open <strong>Mail</strong>, configure a provider, choose the sending account and enter explicit recipients. Send a test message to a mailbox you control and save the settings. Opening another provider tab alone does not switch the sender.</p>
+        <dl>
+          <dt>SMTP</dt>
+          <dd>Set host, port, security mode, username, password and sender. The starting options are port 587 and StartTLS. A blank password keeps the existing value. Use the clear control to remove it.</dd>
+          <dt>Gmail</dt>
+          <dd>Load the OAuth client configuration. For interactive desktop authorization, complete sign-in on the host. For a web client, set <code>KOMMITEYE_GOOGLE_REDIRECT_URI</code> to the registered address ending in <code>/api/v1/oauth/google/callback</code>.</dd>
+          <dt>Outlook</dt>
+          <dd>Configure a public client with delegated <code>User.Read</code> and <code>Mail.Send</code> permissions. Enter the client and tenant IDs. The web server uses device-code sign-in. Follow the displayed link and code.</dd>
+        </dl>
+        <p>Operational alerts and failed reviews go to configured recipients. A commit author is not automatically added to those messages. Enable <strong>Send clean reviews</strong> if authors should receive notifications for completed reviews without findings.</p>
+        <h4>Collect feedback in Service</h4>
+        <ol>
+          <li>Configure working mail, then open <strong>Author portal</strong>. Enable it and enter an origin reachable by authors, such as <code>https://reviews.example.com</code>, without a path. The portal lives at <code>/author</code>.</li>
+          <li>Set the code lifetime, resend interval, hourly limit, attempt count, lockout and session duration. Saving portal settings invalidates existing author sessions and outstanding codes.</li>
+          <li>Enable <strong>Send to author</strong> for invitations. Authors enter the email in the commit metadata and a single-use six-digit code. Mailbox access determines which active reviews they see. A matching display name alone grants no access.</li>
+          <li>Authors can confirm a bug, flag a false positive and add a comment of up to 4,000 characters. Administrators read feedback under <strong>Reports → Author responses</strong>. Optional false-positive alerts need explicit recipients.</li>
+        </ol>
+        <p>Feedback belongs to the reviewed version. Later commits do not automatically close findings. A zero-finding review can still appear in the portal when clean-review emails are off.</p>
+      </section>
+
+      <section id="recovery">
+        <h3>Backups and troubleshooting</h3>
+        <p>Stop the application or service before copying data. Back up the configuration and the entire data directory, including <code>reports.db</code>, any <code>reports.db-wal</code>, settings, queues and keys. Store a separate copy of repositories and SSH configuration. Keep backups private.</p>
+        <p>Desktop normally uses <code>%LOCALAPPDATA%\KommitEye</code>. Older installations may still use <code>%LOCALAPPDATA%\GitReviewer</code>. Keep Desktop and Service data directories separate. For a one-time transfer, stop both hosts and run the following from the source checkout with an empty destination.</p>
+        <pre><code>./build/Import-DesktopData.ps1 -Source "$env:LOCALAPPDATA\KommitEye" -Destination 'D:\KommitEyeData'</code></pre>
+        <p>Point Service at the copied directory and verify repository paths and permissions. Credentials protected under a different Windows account or machine may need to be entered again. For Docker, preserve <code>server.json</code>, <code>local/data</code>, <code>local/secrets</code> and any unique checkouts. Restore the original certificate, password and key ring together.</p>
+        <h4>Where to look first</h4>
+        <dl>
+          <dt>Cannot sign in</dt>
+          <dd>Check the listening address, port and startup log. Complete first setup on the server via loopback. With Docker, use the generated password for the initial sign-in.</dd>
+          <dt>No branches</dt>
+          <dd>Verify the checkout exists on the host. Check the runtime account’s Git executable, repository access, authentication and ownership. A successful test in your own shell only validates your account.</dd>
+          <dt>History changed</dt>
+          <dd>Inspect the saved SHA and current tip after a rebase or force push. Choose a reachable monitoring start SHA deliberately. This can cause earlier commits to be reviewed again.</dd>
+          <dt>Empty response</dt>
+          <dd>Inspect response details for a missing final answer, exhausted output allowance or unsupported tool calls. Test the profile, then retry a small commit. For packet reviews, enable the optional retry after saving progress.</dd>
+          <dt>Mail missing</dt>
+          <dd>Check the active sender, recipient list, author address and clean-review filter. Inspect the mail log and retry failed messages after fixing delivery.</dd>
+          <dt>Log unavailable</dt>
+          <dd>Check the run ID and retention window. Use Diagnostics for failure snapshots and the report archive for older results. A missing detailed log does not imply a deleted report.</dd>
+        </dl>
+      </section>
+    </article>
+    <article id="code" aria-labelledby="code-title">
+      <h2 id="code-title">Code</h2>
+      <p>Follow a commit from the web client to the review engine, then through Git, the model and the report store. The examples below use the 5.1.1 source tree. Links to files open the current <code>master</code> branch.</p>
+
+      <section id="development">
+        <h3>Run from source</h3>
+        <p>Install Git and the .NET 10 SDK. The React client uses Node.js 24 and pnpm 11.25.0 in CI. The WPF application and Windows installer require Windows. For an isolated Linux server, the <a href="#docker">Compose setup</a> prepares the key material and storage.</p>
+        <pre><code>git clone https://github.com/DeadEyeHub/KommitEye.git
+cd KommitEye
+dotnet --version
+node --version
+pnpm --version</code></pre>
+        <h4>Windows server and browser client</h4>
+        <p>Run the following PowerShell commands from the checkout root. The explicit paths isolate development settings from an installed server. Make sure port 5080 is free. If you change the development port, also change the targets in <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Web/vite.config.ts">vite.config.ts</a>.</p>
+        <pre><code>$dev = Join-Path $env:LOCALAPPDATA 'KommitEyeDev'
+dotnet run --project src/KommitEye.Server -- --config "$dev\server.json" --data-dir "$dev\data" --urls http://127.0.0.1:5080</code></pre>
+        <p>In a second terminal at the checkout root, start the web client. Open the local URL printed by Vite. Its development proxy forwards <code>/api</code> and <code>/hubs</code> to the .NET process, including WebSocket traffic.</p>
+        <pre><code>cd src/KommitEye.Web
+pnpm install --frozen-lockfile
+pnpm dev</code></pre>
+        <p>Run <code>pnpm build</code> in the Web directory to type-check the client and produce <code>dist/</code>. A packaged Service serves that UI itself. You only need the two processes when developing the client.</p>
+        <h4>Windows Desktop</h4>
+        <p>In a separate PowerShell session, point Desktop at its own data directory. This process starts WPF and its review workers directly.</p>
+        <pre><code>$env:KOMMITEYE_DATA_DIR = Join-Path $env:LOCALAPPDATA 'KommitEyeDesktopDev'
+dotnet run --project KommitEye/KommitEye.csproj</code></pre>
+        <h4>Try a review with two local commits</h4>
+        <p>Open PowerShell 7 or Bash in an empty directory outside your checkout. These commands create a local repository without a remote. The second commit introduces a bug at the age limit, so you can test the review without sending production code to a model.</p>
+        <pre><code>git init -b main review-demo
+cd review-demo
+git config user.name "Review Demo"
+git config user.email "demo@example.invalid"
+echo 'export const canVote = age =&gt; age &gt;= 18' &gt; eligibility.js
+git add eligibility.js
+git commit -m "Allow voting from age 18"
+echo 'export const canVote = age =&gt; age &gt; 18' &gt; eligibility.js
+git commit -am "Refactor age check"
+git rev-parse HEAD</code></pre>
+        <p>Select the absolute path to <code>review-demo</code>, choose <code>main</code> and disable fetch. Review the printed SHA manually. Compare the report with <code>git show HEAD</code>. At age 18 the old function returned true and the new one returns false. The model’s wording and whether it flags the change can vary.</p>
+      </section>
+
+      <section id="architecture">
+        <h3>Repository map</h3>
+        <p>The application has two .NET hosts. Desktop creates its own workers. Service owns workers for browser sessions. Both call the same engine, so a change to review behavior belongs below the UI layer.</p>
+        <dl>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/src/KommitEye.Core">Core</a></dt>
+          <dd>Shared settings, model parameters, review results and project status records. The platform contracts include <code>ISecretProtector</code> and <code>IGitExecutables</code>.</dd>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/src/KommitEye.Platform">Platform</a></dt>
+          <dd>Executable discovery, Windows credential protection and certificate loading. Keep operating-system differences here so the review engine can run on multiple hosts.</dd>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/src/KommitEye.Infrastructure/Services">Infrastructure</a></dt>
+          <dd>Git operations, model transport, report parsing and rendering, persistence, mail providers, OAuth and logs. Large services use partial classes grouped by responsibility.</dd>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/src/KommitEye.Engine">Engine</a></dt>
+          <dd><code>ReviewRunner</code> executes reviews and monitoring cycles. <code>ProjectCoordinator</code> manages service projects, concurrent work, commands and job state.</dd>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/src/KommitEye.Server">Server</a></dt>
+          <dd>ASP.NET Core host, startup options, Windows service commands, administrator and author sessions, HTTP routes, SignalR events and the built web interface.</dd>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/src/KommitEye.Web/src">Web</a></dt>
+          <dd>React and TypeScript. <code>main.tsx</code> handles application state and session changes. Feature views live in <code>features/</code> and use <code>api.ts</code> for requests.</dd>
+          <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/KommitEye">Desktop</a></dt>
+          <dd>The Windows WPF host. Start with <code>MainWindow.Runtimes.cs</code> for worker construction and <code>MainWindow.ApplyChanges.cs</code> for applying settings.</dd>
+        </dl>
+        <p>The shared projects and Server target <code>net10.0</code>. Desktop targets <code>net10.0-windows</code>. Keep shared code free of WPF dependencies. The public homepage and these docs live separately in <code>landing/</code>.</p>
+      </section>
+
+      <section id="pipeline">
+        <h3>Trace a review</h3>
+        <p>To debug the sample commit, set breakpoints in the following order. Keep the SHA and project ID visible. A job identifies the command, a run identifies an analysis attempt, and a call identifies a single tool operation.</p>
+        <ol>
+          <li><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Web/src/features/CommitPicker.tsx">CommitPicker.tsx</a> passes the selected SHA to the project view. The web client sends the SHA and a request key to the manual review route.</li>
+          <li><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Server/Program.cs">Program.cs</a> authenticates the request and hands it to <code>ProjectCoordinator.StartAsync</code>. A valid command returns an accepted job while the worker runs independently.</li>
+          <li><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Engine/ProjectCoordinator.cs">ProjectCoordinator.cs</a> checks the request key, project, branch, active profile and repository identity. It blocks conflicting work on overlapping checkouts or branches, saves the job and starts a task with its own cancellation token.</li>
+          <li><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Engine/ReviewRunner.cs">ReviewRunner.cs</a> selects <code>ReviewSingleCommitAsync</code>, <code>ReviewAllBranchesAsync</code> or the monitoring loop. The review path prepares commit metadata and opens a Git tool session. Empty and fully excluded diffs bypass the model.</li>
+          <li><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/ModelClient.cs">ModelClient.ReviewAsync</a> builds the conversation, dispatches Git tools and validates completion. The runner parses the response, checks path rules again and attaches information about excluded or skipped data.</li>
+          <li><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/ReportWriter.cs">ReportWriter.AppendAsync</a> saves the result. In a monitoring cycle, <code>ProcessCommitAsync</code> then performs any required local branch advance, saves the cursor and completes the checkpoint.</li>
+        </ol>
+        <p>If a report exists but the same SHA is pending, inspect the last Git operation and cursor write. Report storage, a local fast-forward and cursor persistence are separate steps. A saved report alone cannot establish that all three succeeded.</p>
+      </section>
+
+      <section id="git-tools">
+        <h3>Git tools and patch planning</h3>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/GitService.cs">GitService</a> resolves worktrees, refs and commits and handles host operations such as fetch and branch advancement. <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/GitToolSession.cs">GitToolSession</a> restricts the model to read-only queries against committed objects. A review compares the selected commit with its first parent, or the empty tree for a root commit.</p>
+        <table>
+          <caption>Tools exposed to a review conversation</caption>
+          <thead><tr><th scope="col">Tool</th><th scope="col">Evidence</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>git_metadata</code></th><td>Revision and commit context.</td></tr>
+            <tr><th scope="row"><code>git_changed_files</code></th><td>Paths touched by the change.</td></tr>
+            <tr><th scope="row"><code>git_diff</code></th><td>Patch pages, including comparisons between pinned submodule revisions.</td></tr>
+            <tr><th scope="row"><code>git_file</code></th><td>Committed text, numbered line ranges or bounded byte ranges for encoding questions.</td></tr>
+            <tr><th scope="row"><code>git_tree</code></th><td>Directory contents at a revision.</td></tr>
+            <tr><th scope="row"><code>git_search</code></th><td>Literal matches in committed text, including unchanged callers.</td></tr>
+          </tbody>
+        </table>
+        <p>In a paged review, the model must follow <code>next_offset</code> through every required diff page. It can stop browsing auxiliary files once it has enough context. For a changed submodule, the endpoints are the two gitlinks recorded by the parent repository. Missing required objects leave the review incomplete.</p>
+        <h4>When a patch exceeds one page</h4>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/GitToolSession.Plan.cs">CreateReviewPlanAsync</a> probes a filtered 16,000-character page. If more remains, the planner can split changes into packets with a path map, bounded patch fragments and related references. Changes with submodule links or an oversized path list fall back to the paged protocol.</p>
+        <p>Each packet starts a fresh conversation. The host validates packet order and saves progress through <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/PacketCheckpoint.cs">PacketCheckpoint</a>. A final cross-file review checks interactions between packets. Streaming support bounds how much patch data needs to be held at once.</p>
+        <p>The optional retry after a malformed or empty response resumes from validated progress. A further automatic retry requires another validated packet. Changes to the review scope, prompt or model can invalidate the saved checkpoint. Inspect the fingerprint comparison before diagnosing repeated work as a lost write.</p>
+      </section>
+
+      <section id="protocol">
+        <h3>Model responses and findings</h3>
+        <p>The model client combines a configurable system prompt with the Git tool protocol. Treat paths, commit messages, source and tool output as untrusted data. Keep the tool surface read-only when adding evidence sources. The host controls repository changes.</p>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/ModelResponseReader.cs">ModelResponseReader</a> handles response data. Inspect the final content separately from reasoning and tool arguments. A stream can contain reasoning without a usable final result. For a completed draft, the protocol expects <code>NO_BUGS</code> or one or more blocks in this form.</p>
+        <pre><code>BUG
+FILE: eligibility.js
+LINE: 1
+SIDE: NEW
+DESCRIPTION: The strict comparison rejects users who are exactly 18.
+END</code></pre>
+        <p>The example uses the sample repository from <a href="#development">Run from source</a>. Use <code>NEW</code> for the reviewed revision, <code>OLD</code> for deleted code and <code>HUNK</code> for a nearby patch location when an exact line is uncertain. File paths are repository-relative and line numbers start at one.</p>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/ModelClient.FindingAudit.cs">Finding audit</a> examines a nonempty draft against both sides of the change. It can correct a location, discard a claim, consolidate duplicates or request clarification. Unresolved claims go to <strong>Needs verification</strong>. <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/ReviewParser.cs">ReviewParser</a> separates these from confirmed findings. Keep unstructured replies distinct from clean reviews.</p>
+        <h4>Deadlines and budget skips</h4>
+        <p>Temporary transport failures use bounded retries within the review deadline. Authentication, configuration and context errors need intervention. A monitoring review that exhausts model rounds or tool output can request a separate skip decision with bounded evidence.</p>
+        <p>Only a valid skip decision with a reason can continue that path. The report and a notification to explicit recipients must be saved before advancing. After three consecutive budget skips, another proposed skip stops the project. A complete review resets the counter. This mechanism is separate from the administrator’s <a href="#monitoring">manual skip</a> and does not apply to a one-off review.</p>
+      </section>
+
+      <section id="api">
+        <h3>HTTP API and events</h3>
+        <p>The browser uses relative paths under <code>/api/v1</code>. The examples here target a running KommitEye Service. This public documentation site has no connection to your server. Use the same origin as the signed-in client and include its session cookie.</p>
+        <p><code>GET /setup</code> reports whether setup is required and whether the caller is local. <code>POST /setup</code> creates the initial administrator on loopback. Later sessions use <code>POST /login</code> with a JSON password field. The web helper <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Web/src/api.ts">api.ts</a> sends <code>X-KommitEye-Client: web</code> on requests. The server requires this header for API methods other than GET and HEAD.</p>
+        <h4>Example client code</h4>
+        <p>In a signed-in web client, read the project snapshot, then request the first page of the selected project’s history. The example uses the first saved project and makes read-only requests.</p>
+        <pre><code>const read = async path =&gt; {
+  const response = await fetch('/api/v1' + path)
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  return response.json()
+}
+const { projects } = await read('/projects')
+if (!projects.length) throw new Error('Create a project first')
+const id = encodeURIComponent(projects[0].projectId)
+const page = await read('/projects/' + id + '/commits')
+console.log(page.head, page.commits, page.hasMore)</code></pre>
+        <p>Commit pages contain up to 100 entries. Pass the returned <code>head</code> with the next <code>offset</code> to keep the history stable if the branch changes while paging.</p>
+        <h4>Start a single review</h4>
+        <p>Send a POST to <code>/api/v1/projects/{id}/reviews</code> with JSON like the following. Substitute the actual SHA and generate a fresh UUID for each new action. Reuse that same UUID when retrying the same request after a lost response.</p>
+        <pre><code>{
+  "requestKey": "7ca0a359-3e9b-4604-b943-7223857910f0",
+  "sha": "&lt;full commit SHA&gt;"
+}</code></pre>
+        <p>A <code>202</code> response returns a job. Poll <code>GET /jobs/{id}</code> using its job ID. Reusing the key for another project, SHA or operation returns a conflict. After a successful job, read the corresponding report to determine whether it found bugs.</p>
+        <table class="routes">
+          <caption>Common administrator routes relative to /api/v1</caption>
+          <thead><tr><th scope="col">Request</th><th scope="col">Purpose</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>GET /system/info</code></th><td>Read version, host name and data directory.</td></tr>
+            <tr><th scope="row"><code>GET /projects</code></th><td>Read the revision, project settings and statuses.</td></tr>
+            <tr><th scope="row"><code>POST /projects</code></th><td>Save a settings record and its expected revision.</td></tr>
+            <tr><th scope="row"><code>POST /projects/{id}/start</code></th><td>Start monitoring with a request key. Check <code>GET /projects/{id}/start-info</code> for consecutive skips first.</td></tr>
+            <tr><th scope="row"><code>POST /projects/{id}/stop</code></th><td>Cancel work for that project.</td></tr>
+            <tr><th scope="row"><code>POST /projects/{id}/reviews/all-branches</code></th><td>Queue branch tips with one request key.</td></tr>
+            <tr><th scope="row"><code>POST /projects/{id}/skip-commit</code></th><td>Send <code>jobId</code> and <code>sha</code> from the status fields <code>skipJobId</code> and <code>commit</code> after confirmation.</td></tr>
+            <tr><th scope="row"><code>GET /report-entries</code></th><td>Filter with <code>q</code>, <code>report</code> and <code>outcome</code>. Page with <code>offset</code> and <code>limit</code>.</td></tr>
+            <tr><th scope="row"><code>GET /report-entries/{id}</code></th><td>Return Markdown or request <code>?format=html&amp;download=true</code>.</td></tr>
+            <tr><th scope="row"><code>GET /report-entries/{id}/log</code></th><td>Download the retained log for that report version.</td></tr>
+            <tr><th scope="row"><code>GET /review-runs</code></th><td>List attempts by project. Inspect <code>/review-runs/{id}/log</code> with the run ID.</td></tr>
+            <tr><th scope="row"><code>GET /model-performance</code></th><td>Compare model configurations over a date range.</td></tr>
+          </tbody>
+        </table>
+        <h4>Sessions, errors and live updates</h4>
+        <p>Handle <code>400</code> as invalid input, <code>401</code> as a sign-in problem and <code>403</code> as an access or request-origin restriction. For <code>409</code>, read the error before retrying. Reload stale settings or stop a running project. The <code>repository_ownership</code> code requires an explicit trust decision. A retained-log request returns <code>404</code> when its details are unavailable.</p>
+        <p>The administrator SignalR hub at <code>/hubs/events</code> broadcasts <code>changed</code>. The React client refreshes state after an event. Fetch a fresh snapshot after reconnecting instead of trying to reconstruct missed events. Disconnecting does not stop a job.</p>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Server/AuthorApi.cs">AuthorApi.cs</a> registers the separate <code>/api/v1/author</code> routes. Email-code requests and verification use <code>/auth/request</code> and <code>/auth/verify</code> under that prefix. Author cookies grant access to owned reviews and responses only. The administrator hub, repository browser and branch exports remain separate.</p>
+      </section>
+
+      <section id="storage">
+        <h3>Storage and recovery</h3>
+        <p>Start with <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/AppPaths.cs">AppPaths</a> for host-relative paths. Only one server process can own its data directory. Use a disposable directory and fixture repository when testing migrations or recovery.</p>
+        <dl>
+          <dt>projects.json</dt>
+          <dd>Project catalog, repository paths, branch selection, schedules and per-project options. <code>models.conf</code> stores model profiles separately.</dd>
+          <dt>state.json</dt>
+          <dd>Monitoring position, pending start and consecutive budget skips. The key uses repository identity and branch. Linked worktrees can share a common Git directory.</dd>
+          <dt>review-progress/</dt>
+          <dd>Validated work for resumable packet reviews. A checkpoint may survive a stopped or failed attempt.</dd>
+          <dt>server.db</dt>
+          <dd><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/JobStore.cs">JobStore</a> persists job records, unique request keys and revisions. Unfinished work becomes interrupted at startup. Project autostart is a separate decision.</dd>
+          <dt>reports.db</dt>
+          <dd>Review versions, findings, author responses, runs, tool calls and usage. ReportStore partial classes separate browsing, exports, authors, diagnostics and performance queries.</dd>
+          <dt>diagnostics.db</dt>
+          <dd>Failure snapshots with project, revision, model, error and recent events. Keeping these separate allows a report write failure to leave its own diagnostic record.</dd>
+          <dt>Mail and access</dt>
+          <dd><code>mail-settings.json</code> holds Service provider settings. <code>admin.json</code> holds administrator password verification data. <code>author-access.json</code> stores portal settings, code hashes and rate-limit state.</dd>
+        </dl>
+        <p>On first use the report store can import older Markdown files from <code>reports/</code>. It preserves originals and records filenames to avoid repeated imports. Editing an old Markdown file does not revise an existing database entry. Use the report APIs to inspect current and archived versions.</p>
+        <p>Do not assume the report database, job database, file cursor and outgoing mail queue share a transaction. When investigating an interrupted review, compare job status, run details, report version and saved position before deciding whether to repeat it.</p>
+      </section>
+
+      <section id="changes">
+        <h3>Extend a feature</h3>
+        <p>Use an existing project option such as <code>FetchSubmodulesAlways</code> to trace a setting through the two hosts. A change to a checkbox reaches beyond the web form.</p>
+        <ol>
+          <li>Define the default and validation in <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Core/Models/AppSettings.cs">AppSettings.cs</a>. Decide what an older saved project should do when the field is absent.</li>
+          <li>Check <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/ConfigurationStore.cs">ConfigurationStore.cs</a> for catalog loading, legacy names and save behavior. Round-trip a project with the option enabled and disabled.</li>
+          <li>Follow the setting into <code>ReviewRunner.RunCycleAsync</code>. A field copied into temporary fetch settings needs to survive that copy. Verify the Git operation sees the intended value.</li>
+          <li>Update <a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Web/src/features/Projects.tsx">Projects.tsx</a> and the corresponding Desktop settings and apply logic. Keep both English and Russian application labels in sync. Exercise Save, Cancel and a stale revision.</li>
+          <li>Add a fixture with observable behavior. For this option, distinguish fetch disabled, on-demand fetch and always fetching initialized submodules. Verify a restart retains the selection.</li>
+        </ol>
+        <p>For a model parameter, follow <code>ModelProfile.cs</code>, <code>GenerationOptions.cs</code>, the model settings API, both editors and the model client. Verify cloning, serialized requests and validation. An in-flight review should keep its original settings.</p>
+      </section>
+
+      <section id="checks">
+        <h3>Run the checks</h3>
+        <p>The <a href="https://github.com/DeadEyeHub/KommitEye/tree/master/checks">checks directory</a> contains executable fixture projects. From the repository root, run the group closest to the behavior you changed. Inspect the first failed assertion and process exit code.</p>
+        <h4>Projects, Git and review scope</h4>
+        <pre><code>dotnet run --project checks/ProjectLifecycle -c Release
+dotnet run --project checks/GitTrust -c Release
+dotnet run --project checks/CommitPaging -c Release
+dotnet run --project checks/Exclusions -c Release</code></pre>
+        <h4>Model transport and review results</h4>
+        <pre><code>dotnet run --project checks/ModelAvailability -c Release -- --deadlines
+dotnet run --project checks/Streaming -c Release
+dotnet run --project checks/ReportRepair -c Release
+dotnet run --project checks/BudgetSkip -c Release
+dotnet run --project checks/Reports -c Release</code></pre>
+        <h4>Server and author access</h4>
+        <pre><code>dotnet run --project checks/Server -c Release
+dotnet run --project checks/Server -c Release -- --service-config
+dotnet run --project checks/Authors -c Release</code></pre>
+        <p>The server fixture starts a real HTTP process with isolated Git data. The author fixture uses local mail delivery. For a web change, also build the client and test sign-in, project selection, a manual review, keyboard navigation and a narrow viewport.</p>
+        <p>For changes to container startup, build the local image first and run <code>pwsh -File build/test-docker.ps1</code>. The check uses a temporary Compose project to exercise initialization, persistence and shutdown.</p>
+      </section>
+
+      <section id="release">
+        <h3>Packages and deployment</h3>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/Directory.Build.props">Directory.Build.props</a> supplies one version for Desktop and Service. Run the package script in PowerShell on Windows from a Git checkout. Choose one command for the product you need.</p>
+        <pre><code>./build/publish.ps1 -Product Desktop</code></pre>
+        <pre><code>./build/publish.ps1 -Product Service</code></pre>
+        <p>Omit <code>-Product</code> to build both. The script creates a fresh staging directory. Service restores and builds the web client, publishes a self-contained win-x64 server and packages it as ZIP and MSI. Desktop produces a self-contained EXE. Look in <code>artifacts/</code> for the outputs and SHA-256 lists.</p>
+        <h4>Application release</h4>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/.github/workflows/build.yml">Build and Release</a> runs shared checks, platform fixtures and streaming tests before packaging. The platform workflow covers Windows, Linux, macOS and a Docker check. The Service job verifies the packaged server and tests actual MSI installation, repair, upgrade, rollback and removal on a Windows runner.</p>
+        <p>Run installer lifecycle tests only on an isolated Windows machine. They create a real service and exercise failure recovery. In CI, inspect <code>diagnostics-msi-build</code> for the transcript and installer logs. A release from <code>master</code> needs successful packages and a new version. Existing published tags are left unchanged.</p>
+        <h4>Public website</h4>
+        <p>The static site has no build dependencies. From the repository root, preview it locally with Python 3 and open <code>http://127.0.0.1:5176/docs.html</code>.</p>
+        <pre><code>python -m http.server 5176 --bind 127.0.0.1 --directory landing</code></pre>
+        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/.github/workflows/site.yml">KommitEye Site</a> validates the static files. Pull requests produce a preview archive. A push or manual run on <code>master</code> publishes <code>landing/</code> through Wrangler when both Cloudflare secrets are present. Changes confined to <code>landing/</code>, <code>wrangler.jsonc</code> and the site workflow skip the application build.</p>
+      </section>
+    </article>
     <footer>
+      <a href="#contents">Back to contents</a>
       <a href="https://github.com/DeadEyeHub/KommitEye#readme">Project README</a>
       <a href="https://github.com/DeadEyeHub/KommitEye/tree/master/docs">More guides on GitHub</a>
     </footer>

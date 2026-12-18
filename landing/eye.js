@@ -106,6 +106,9 @@ const trackedEyes = margins
     })
   : [{ svg: eye, lid: eye.querySelector('#lid'), gaze: eye.querySelector('#gaze') }];
 
+const searchEye = document.querySelector('.search-eye');
+if (searchEye) trackedEyes.push(createWatcher(searchEye, trackedEyes.length));
+
 // Smoothstep ramps let the upper and lower lids meet without a hard cut.
 function ramp(time, start, duration) {
   const t = Math.max(0, Math.min(1, (time - start) / duration));

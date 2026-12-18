@@ -44,6 +44,18 @@
       <a href="#setup">Setup</a>
       <a href="#code">Code</a>
     </nav>
+    <div class="doc-search" role="search" hidden>
+      <label>
+        <span class="search-eye" aria-hidden="true"></span>
+        <input type="search" placeholder="Search" aria-label="Search documentation"
+               role="combobox" aria-autocomplete="list" aria-expanded="false"
+               aria-controls="search-results" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="search-panel" hidden>
+        <div role="status"></div>
+        <div id="search-results" role="listbox" aria-label="Matching chapters"></div>
+      </div>
+    </div>
     <a class="download" href="https://github.com/DeadEyeHub/KommitEye/releases/latest">Download</a>
   </header>
   <main id="contents">
@@ -473,7 +485,7 @@ console.log(page.head, page.commits, page.hasMore)</code></pre>
           <dt>server.db</dt>
           <dd><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/src/KommitEye.Infrastructure/Services/JobStore.cs">JobStore</a> persists job records, unique request keys and revisions. Unfinished work becomes interrupted at startup. Project autostart is a separate decision.</dd>
           <dt>reports.db</dt>
-          <dd>Review versions, findings, author responses, runs, tool calls and usage. ReportStore partial classes separate browsing, exports, authors, diagnostics and performance queries.</dd>
+            <dd>SQLite database for review versions, findings, author responses, runs, tool calls and usage. ReportStore partial classes separate browsing, exports, authors, diagnostics and performance queries.</dd>
           <dt>diagnostics.db</dt>
           <dd>Failure snapshots with project, revision, model, error and recent events. Keeping these separate allows a report write failure to leave its own diagnostic record.</dd>
           <dt>Mail and access</dt>

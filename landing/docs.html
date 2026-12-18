@@ -89,7 +89,7 @@
           <li><a href="#storage">Storage and recovery</a></li>
           <li><a href="#changes">Extend a feature</a></li>
           <li><a href="#checks">Run the checks</a></li>
-          <li><a href="#release">Packages and deployment</a></li>
+          <li><a href="#release">Packages and releases</a></li>
         </ol>
       </div>
     </nav>
@@ -368,7 +368,7 @@ git rev-parse HEAD</code></pre>
           <dt><a href="https://github.com/DeadEyeHub/KommitEye/tree/master/KommitEye">Desktop</a></dt>
           <dd>The Windows WPF host. Start with <code>MainWindow.Runtimes.cs</code> for worker construction and <code>MainWindow.ApplyChanges.cs</code> for applying settings.</dd>
         </dl>
-        <p>The shared projects and Server target <code>net10.0</code>. Desktop targets <code>net10.0-windows</code>. Keep shared code free of WPF dependencies. The public homepage and these docs live separately in <code>landing/</code>.</p>
+        <p>The shared projects and Server target <code>net10.0</code>. Desktop targets <code>net10.0-windows</code>. Keep shared code free of WPF dependencies.</p>
       </section>
 
       <section id="pipeline">
@@ -531,7 +531,7 @@ dotnet run --project checks/Authors -c Release</code></pre>
       </section>
 
       <section id="release">
-        <h3>Packages and deployment</h3>
+        <h3>Packages and releases</h3>
         <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/Directory.Build.props">Directory.Build.props</a> supplies one version for Desktop and Service. Run the package script in PowerShell on Windows from a Git checkout. Choose one command for the product you need.</p>
         <pre><code>./build/publish.ps1 -Product Desktop</code></pre>
         <pre><code>./build/publish.ps1 -Product Service</code></pre>
@@ -539,10 +539,6 @@ dotnet run --project checks/Authors -c Release</code></pre>
         <h4>Application release</h4>
         <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/.github/workflows/build.yml">Build and Release</a> runs shared checks, platform fixtures and streaming tests before packaging. The platform workflow covers Windows, Linux, macOS and a Docker check. The Service job verifies the packaged server and tests actual MSI installation, repair, upgrade, rollback and removal on a Windows runner.</p>
         <p>Run installer lifecycle tests only on an isolated Windows machine. They create a real service and exercise failure recovery. In CI, inspect <code>diagnostics-msi-build</code> for the transcript and installer logs. A release from <code>master</code> needs successful packages and a new version. Existing published tags are left unchanged.</p>
-        <h4>Public website</h4>
-        <p>The static site has no build dependencies. From the repository root, preview it locally with Python 3 and open <code>http://127.0.0.1:5176/docs.html</code>.</p>
-        <pre><code>python -m http.server 5176 --bind 127.0.0.1 --directory landing</code></pre>
-        <p><a href="https://github.com/DeadEyeHub/KommitEye/blob/master/.github/workflows/site.yml">KommitEye Site</a> validates the static files. Pull requests produce a preview archive. A push or manual run on <code>master</code> publishes <code>landing/</code> through Wrangler when both Cloudflare secrets are present. Changes confined to <code>landing/</code>, <code>wrangler.jsonc</code> and the site workflow skip the application build.</p>
       </section>
     </article>
     <footer>

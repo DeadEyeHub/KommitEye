@@ -2,8 +2,16 @@ name: Build and Release
 on:
   push:
     branches: [master, 'codex/**']
+    paths-ignore:
+      - 'landing/**'
+      - 'wrangler.jsonc'
+      - '.github/workflows/site.yml'
   pull_request:
     branches: [master]
+    paths-ignore:
+      - 'landing/**'
+      - 'wrangler.jsonc'
+      - '.github/workflows/site.yml'
   workflow_dispatch:
 permissions:
   contents: read

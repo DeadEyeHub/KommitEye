@@ -54,6 +54,27 @@ main {
   transform: translate(-50%, -50%);
   overflow: visible;
 }
+.intro {
+  position: absolute;
+  justify-self: center;
+  top: 8%;
+  width: 48%;
+  text-align: center;
+  text-wrap: balance;
+  z-index: 1;
+}
+.intro h1 {
+  margin: 0;
+  font-size: clamp(2rem, min(4vw, 5.5vh), 3.5rem);
+  line-height: 1.1;
+  letter-spacing: -.03em;
+}
+.intro p {
+  margin: .55em 0 0;
+  font-size: clamp(1rem, 1.35vw, 1.375rem);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--frost) 78%, var(--sea));
+}
 nav {
   width: min(100%, var(--container));
   margin: auto;
@@ -110,6 +131,17 @@ a svg {
 a:focus-visible { outline: 3px solid var(--ice); outline-offset: 5px; }
 a:active { transform: scale(.97); }
 
+@media (max-width: 64rem), (max-height: 42rem) {
+  .watchers svg:nth-child(3), .watchers svg:nth-child(7) { display: none; }
+}
+@media (max-width: 59rem) {
+  .intro {
+    top: 23%;
+    width: min(90%, 25rem);
+    transform: translateY(-50%);
+  }
+  .watchers svg:first-child { translate: 0 7vh; }
+}
 @media (max-aspect-ratio: 1/1) {
   .eye { width: min(76%, 52vh, 560px); }
 }
@@ -119,14 +151,23 @@ a:active { transform: scale(.97); }
   a svg { width: 1.2em; height: 1.2em; }
   .download { padding-inline: 32px; font-size: 1.125rem; }
 }
-@media (max-height: 30rem) {
+@media (max-height: 34rem) {
   :root { --edge: 4vh; }
   a, .download { min-height: 44px; }
   .eye { width: min(46%, 56vh); }
+  .intro { top: 4%; width: min(36%, 14rem); transform: none; }
+  .intro h1 { font-size: 1.5rem; }
+  .intro p { font-size: .875rem; margin-top: 4px; }
+}
+@media (max-width: 34rem) and (max-height: 34rem) {
+  :root { --edge: 3vh; }
+  .intro { top: calc(var(--edge) + 56px); width: 94%; transform: none; }
+  .eye { width: min(70%, 48vh); translate: 0 5vh; }
+  .watchers svg:first-child, .watchers svg:nth-child(5) { translate: 0 14vh; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .scene { animation: emerge 1.15s .15s backwards; }
-  nav { animation: emerge .6s 1.12s backwards; }
+  nav, .intro { animation: emerge .6s 1.12s backwards; }
   nav:focus-within { opacity: 1 !important; }
   @keyframes emerge { from { opacity: 0; } to { opacity: 1; } }
 }
